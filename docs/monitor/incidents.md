@@ -4,6 +4,28 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-11-29T12:43Z - cycle 1528
+
+**Changed:** ESTAT `gateway_issue` -> `healthy` (recovered, confirmed across three consecutive cycles); ILO `healthy` -> `gateway_issue` (new). Last run's state file recorded cycle 1525 with ESTAT `gateway_issue` and all others `healthy`. `/api/history?hours=48` for cycles 1526-1528 confirms no other endpoint moved off `healthy` in that window.
+
+**Cycle saw (ESTAT, recovery):** cycles 1526, 1527, and 1528 all show `failing: []` for ESTAT - three clean cycles after the two-cycle timeout streak (1524, 1525) the previous entry flagged for escalation. It did not escalate; `list_dataflows` is back under budget.
+
+**Cycle saw (ILO, new):** cycle 1528 `failing: ["gateway metadata: Error: Server error '500 Internal Server Error' for url 'https://sdmx.ilo.org/rest/dataflow/ILO/all/latest'"]`. Gateway data, direct metadata, direct data, and direct json all passed in the same cycle; direct metadata specifically queries a single dataflow (`/dataflow/ILO/DF_GED_XLU1_SEX_HHT_CHL_RT/latest` per `monitor/endpoints_config.py`), while the gateway metadata check deliberately bypasses cache and asks for every ILO dataflow at once (`/dataflow/ILO/all/latest`) - a different, heavier request, not the same operation re-run on two paths.
+
+**Live recheck (2026-11-29T12:43Z, same cycle):** `GET https://sdmx.ilo.org/rest/dataflow/ILO/all/latest` -> `500` in 1.8s, same shape as the cycle recorded. `GET https://sdmx.ilo.org/rest/dataflow/ILO/DF_GED_XLU1_SEX_HHT_CHL_RT/latest` (the direct check's actual URL) -> `200` in 1.0s, confirming the split is real right now, not a stale cycle. All other 11 endpoints read `healthy` in this same cycle, which rules out a problem on this routine's own network path.
+
+**Classification:** `gateway_issue` per the monitor (direct path OK, gateway path failing). Taken at face value this reads as "ours," but the two checks are not asking the provider the same question: the gateway path's `list_dataflows` call fetches ILO's entire dataflow catalog in one request, something the direct check never attempts. This looks more like a provider-side limit on bulk listing than a defect in gateway code, but there is nothing in `tools/sdmx_tools.py` to point at either way from here.
+
+**History:** this is a new failure signature for ILO, distinct from the chronic Cloudflare/WAF-shaped 403 pattern (last occurrences: cycles 1486, 1510, 1522, each recovered within one to two cycles). No prior `/dataflow/ILO/all/latest` 500 appears in the 48-hour window.
+
+**Recommended action:** watch the next cycle (due ~14:01Z). If the bulk-listing 500 persists or recurs, it is worth checking whether ILO's catalog has grown past whatever the provider can serve in one response, and whether `list_dataflows` should paginate or fall back for ILO specifically.
+
+**Could not determine:** whether this is a one-off provider hiccup on the bulk endpoint or the start of a standing limitation; one cycle plus one live recheck is not enough to tell apart a transient 500 from a capacity ceiling that will keep recurring.
+
+**Contract changes:** none in `/api/contracts` `changes`. The only non-`ok` contract rows in the full matrix are STATSNZ `auth:listing` (`capability_appeared`, open since cycle 60, unchanged), and BIS/ILO/IMF `references:contentconstraint` (`ignored`, architectural, unchanged). No `broken` rows.
+
+**Open items carried forward (unchanged otherwise, not re-reported as new):** chronic empty `Error: ` exception-swallowing bug in `tools/sdmx_tools.py` (no new occurrence this run; last traced on ESTAT at cycle 1467, still unfixed); SBS DNS-resolution failure (still only the one cycle-1462 occurrence); IMF single-cycle 401 episode at cycle 1458 (no recurrence through 1528); STATSNZ `auth:listing` `capability_appeared` since cycle 60 (still present); BIS/ILO/IMF `references:contentconstraint` reads `ignored` when otherwise healthy (architectural, unchanged); `/api/history` not reflecting contract-only degraded states (unfixed, not exercised this run); architectural facts for ILO/ECB/ESTAT/IMF/STATSNZ/BIS as previously documented; ESTAT's two-cycle timeout streak from the previous entry closed clean, no escalation needed. `claude/` triage branches on origin: not re-counted this run (last known count 162, well above the 20 the skill flags for pruning); not actioned by this read-only routine.
+
 ## 2026-11-29T06:45Z - cycle 1525
 
 **Changed:** ESTAT `healthy` -> `gateway_issue`, now two consecutive cycles (1524, 1525); OECD `healthy` -> `degraded` -> `healthy` (flapped between runs, cycle 1523 only); ILO `degraded` -> `healthy` (recovered, as anticipated in the previous entry). Last run's state file recorded cycle 1522 with ILO `degraded` and all others `healthy`. `/api/history?hours=48` for cycles 1523-1525 shows these three changes; no other endpoint moved off `healthy` in that window.

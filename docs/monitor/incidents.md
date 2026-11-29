@@ -4,6 +4,26 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-11-29T18:42Z - cycle 1531
+
+**Changed:** ILO `gateway_issue` -> `healthy` (recovered). Last run's state file recorded cycle 1528 with ILO `gateway_issue` and all others `healthy`. `/api/history?hours=48` for cycles 1529-1531 confirms no other endpoint moved off `healthy` in that window; OECD's 1521/1523 degraded cycles and ESTAT's 1524/1525 streak are both from before cycle 1528 and were already closed in the previous entry.
+
+**Cycle saw:** ILO read `failing: []` at cycles 1529, 1530, and 1531 - three clean cycles immediately after the single `gateway metadata: Error: Server error '500 Internal Server Error' for url 'https://sdmx.ilo.org/rest/dataflow/ILO/all/latest'` at cycle 1528. The previous entry's watch cycle (due ~14:01Z, i.e. cycle 1529) came back clean on the first try, and it has stayed clean for two more cycles since.
+
+**Live recheck (2026-11-29T18:42Z):** `GET https://sdmx.ilo.org/rest/dataflow/ILO/all/latest` -> `200` in 3.3s. The bulk dataflow listing that threw the 500 at cycle 1528 now answers normally.
+
+**Classification:** resolved. The previous entry classified this as `gateway_issue` by the monitor's own label but flagged it as more likely a provider-side limit on the bulk listing than a defect in our code, since the heavier `/dataflow/ILO/all/latest` call and the direct check's single-dataflow call are not the same request. The one-cycle-only lifespan confirms the "transient provider hiccup" reading over "standing capacity ceiling": a ceiling would have kept failing at the same request shape, not cleared on the very next cycle.
+
+**History:** new at cycle 1528, resolved by cycle 1529, confirmed still clear at 1530 and 1531. No recurrence of this specific bulk-listing-500 signature. The chronic ILO Cloudflare/WAF-shaped 403 pattern (cycles 1486, 1510, 1522) is a separate, already-closed signature and has not recurred either.
+
+**Recommended action:** none. Close this item; no code change indicated. If `/dataflow/ILO/all/latest` throws 500 again, treat it as a fresh occurrence of a now-known transient pattern rather than escalating immediately to a code investigation.
+
+**Could not determine:** nothing outstanding on this item. The previous entry's open question (one-off hiccup vs. capacity ceiling) is answered: one-off.
+
+**Contract changes:** none in `/api/contracts` `changes`. The only non-`ok` contract row in the full matrix is STATSNZ `auth:listing` (`capability_appeared`, open since cycle 60, unchanged). No `broken` rows.
+
+**Open items carried forward (unchanged, not re-reported as new):** chronic empty `Error: ` exception-swallowing bug in `tools/sdmx_tools.py` (no new occurrence this run; last traced on ESTAT at cycle 1467, still unfixed); SBS DNS-resolution failure (still only the one cycle-1462 occurrence); IMF single-cycle 401 episode at cycle 1458 (no recurrence through 1531); STATSNZ `auth:listing` `capability_appeared` since cycle 60 (still present); BIS/ILO/IMF `references:contentconstraint` reads `ignored` when otherwise healthy (architectural, unchanged); `/api/history` not reflecting contract-only degraded states (unfixed, not exercised this run); architectural facts for ILO/ECB/ESTAT/IMF/STATSNZ/BIS as previously documented. `claude/` triage branches on origin: not re-counted this run (last known count 162, well above the 20 the skill flags for pruning); not actioned by this read-only routine.
+
 ## 2026-11-29T12:43Z - cycle 1528
 
 **Changed:** ESTAT `gateway_issue` -> `healthy` (recovered, confirmed across three consecutive cycles); ILO `healthy` -> `gateway_issue` (new). Last run's state file recorded cycle 1525 with ESTAT `gateway_issue` and all others `healthy`. `/api/history?hours=48` for cycles 1526-1528 confirms no other endpoint moved off `healthy` in that window.

@@ -4,6 +4,36 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-11-30T06:43Z - cycle 1537
+
+**Changed:** two endpoints moved off `healthy` state since the last run (cycle 1534): ESTAT `healthy` -> `gateway_issue` (new, not yet recovered as of this cycle), and ILO `degraded` -> `healthy` (recovered, closing out the open item from the previous entry).
+
+**ESTAT:**
+
+**Cycle saw:** `/api/history?hours=48` shows ESTAT `healthy` through cycle 1535, then `gateway_issue` at both 1536 and 1537, each with the same single failing check: `gateway metadata: tool call list_dataflows timed out after 60.0s`. Direct metadata, direct data, and gateway data all passed in both cycles; direct json is skipped by design (Eurostat returns 406 for SDMx-JSON). No contract assertions broke.
+
+**Live recheck (2026-11-30T06:43Z):** direct `GET .../dataflow/ESTAT/all/latest` (the bulk dataflow listing `list_dataflows` has to fetch and parse) returned `200` but took 31.4s and 38.5MB just for the HTTP transfer, before any gateway-side parsing. This is consistent with the call-deadline firing under load rather than ESTAT being down: direct metadata/data checks (small, single-dataflow requests) answered quickly and cleanly in both failing cycles, and the gateway path's own data check also passed. Could not recheck the gateway's `list_dataflows` tool call directly: `sdmx-mcp-gateway-production.up.railway.app` (the deployed gateway's MCP endpoint, per `monitor/main.py`) is not on this routine's network allowlist.
+
+**Classification:** `gateway_issue` per the monitor, but matches the already-known pattern of "ESTAT `list_dataflows` times out at 60s under load, then recovers... our own call deadline firing, working as designed" rather than a new defect. Nothing here points at gateway code being wrong; the bulk listing is just large and slow against this provider.
+
+**History:** this is a fresh occurrence of the same signature seen at cycles 1524-1525 (closed clean by 1526) and, further back, at cycles 54-55. That prior occurrence also ran exactly two cycles before clearing, so two cycles so far here (1536, 1537) is the same shape, not an escalation. Not yet recovered as of 1537; next cycle (due ~08:01Z) will show whether it clears on the same timeline.
+
+**Recommended action:** none yet. Watch cycle 1538; if it clears, re-close as another instance of the known pattern. If it runs a third consecutive cycle (something the history has not shown before), escalate from "known timeout pattern" to "ESTAT's bulk listing may need a longer budget or server-side pagination."
+
+**Could not determine:** whether the gateway's own `list_dataflows` call is adding meaningful overhead on top of the ~31s raw transfer observed directly, since the gateway's MCP endpoint is unreachable from this routine's network.
+
+**ILO:**
+
+**Changed:** `degraded` -> `healthy`. The previous entry (cycle 1534) left this open, watching for whether the 403 pattern recurred within one more cycle as it had just done. `/api/history` shows cycles 1535, 1536, and 1537 all clean (`failing: []`).
+
+**Classification:** resolved. Same chronic Cloudflare/WAF-shaped 403 pattern on ILO's direct endpoint as cycles 1486, 1510, 1522, and 1532/1534 (each recovering within one to two cycles). Three consecutive clean cycles since 1534 is in line with every prior occurrence; no sign yet of the frequency increase the previous entry flagged as the thing to watch for.
+
+**Recommended action:** close this occurrence. Continue treating a fresh 403 as news rather than assuming the pattern is now permanent.
+
+**Could not determine:** nothing new; the previous entry's open question about root cause (WAF/rate-shaping specifics) remains unanswered and unaffected by this recovery.
+
+**Open items carried forward (unchanged, not re-reported as new):** ILO bulk-listing 500 at cycle 1528 (closed); OECD direct-JSON 500 pattern (closed, no recurrence through 1537); SBS DNS-resolution failure (still only the one cycle-1462 occurrence); chronic empty `Error: ` exception-swallowing bug in `tools/sdmx_tools.py` (no new occurrence this run; still unfixed); STATSNZ `auth:listing` `capability_appeared` since cycle 60 (still present); IMF single-cycle 401 episode at cycle 1458 (no recurrence); `/api/history` not reflecting contract-only degraded states (unfixed, not exercised this run); the cosmetic `encoding:structure_xml` charset/version order flip on ABS and OECD this cycle (verdict stays `ok`, not an incident); architectural facts for ILO/ECB/ESTAT/IMF/STATSNZ/BIS as previously documented. `claude/` triage branches on origin: not re-counted this run; not actioned by this read-only routine.
+
 ## 2026-11-30T00:43Z - cycle 1534
 
 **Changed:** ILO `healthy` -> `degraded`, with an intermediate recovery. Last run's state file recorded cycle 1531 with ILO `healthy` and all others `healthy`. `/api/history?hours=48` shows ILO went `degraded` at cycle 1532, recovered to `healthy` at cycle 1533, then went `degraded` again at the newest cycle, 1534. No other endpoint moved off `healthy` anywhere in the 1532-1534 window.

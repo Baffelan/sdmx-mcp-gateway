@@ -4,6 +4,41 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-11-30T18:43Z - cycle 1543
+
+**Changed:** two things since the last run (cycle 1540, compared via `/api/history?hours=48` across cycles 1540-1543).
+
+1. ESTAT: `gateway_issue` -> `healthy`, but the episode ran three consecutive cycles (1540, 1541, 1542) before clearing at 1543 -> this is the escalation condition the previous entry flagged in advance ("if this starts running three or more consecutive cycles, that would be new and worth escalating").
+2. IMF: `healthy` -> `gateway_issue` (single cycle, 1542) -> `healthy` (1543). Both-path 401, a recurrence of the pattern already seen once at cycle 1458.
+
+**ESTAT:**
+
+**Cycle saw:** `failing` at 1540-1542 was the same single check each time: `gateway metadata: tool call list_dataflows timed out after 60.0s`. Direct metadata, direct data, and gateway data all passed throughout; direct json is skipped by design. Cycle 1543 shows `failing: []`, all checks passing. No contract assertion broke or appeared across any of these cycles.
+
+**Live recheck (2026-11-30T18:43Z):** direct `GET .../dataflow/ESTAT/all/latest` returned `200` in 34.6s for 38.5MB -> essentially the same shape as the 32.3s and 31.4s transfers measured during the 1536-1537 and 1524-1525 rechecks, so the live provider still looks like "large, slow bulk listing," not "ESTAT down." Could not recheck the gateway's own `list_dataflows` call: `sdmx-mcp-gateway-production.up.railway.app` is not on this routine's network allowlist.
+
+**Classification:** `gateway_issue` per the monitor. Still fits the known "call-deadline fires under load, then recovers" shape rather than a new defect, but the duration is new: every prior occurrence on record (54-55, 1524-1525, 1536-1537) cleared within exactly two cycles, and this one took three. That is the first time this specific pattern has run longer than two cycles.
+
+**History:** fourth occurrence of this signature (54-55, 1524-1525, 1536-1537, now 1540-1542), and the first to run a third consecutive cycle before clearing.
+
+**Recommended action:** no code change yet -> one extra cycle with the live transfer time unchanged (34.6s, in line with prior rechecks) still points at load-dependent slowness rather than a regression. But treat the next occurrence as a trend check: if a fifth occurrence also runs three-plus cycles, this has moved from "occasional two-cycle blip" to "duration is creeping up," which would justify raising the call deadline or asking the gateway to paginate the bulk listing instead of fetching it whole.
+
+**Could not determine:** whether the extra cycle this time reflects heavier load on Eurostat's side at that specific window, or just variance in an inherently slow, un-paginated 38MB transfer: the routine has no visibility into ESTAT's own operational calendar and only three prior data points to compare against.
+
+**IMF:**
+
+**Cycle saw:** cycle 1542 failing: `gateway metadata: Error: Client error '401 Unauthorized' for url 'https://api.imf.org/external/sdmx/2.1/dataflow/IMF.STA/all/latest'` and `gateway data: probe status: error; HTTP 401 from provider.` Both gateway-path checks failed with 401; cycles 1540, 1541, and 1543 all show `failing: []`. The contract diff for this run (`/api/contracts` `changes`) independently shows the same episode: six IMF assertions (`encoding:structure_xml`, `references:all/children/descendants/parents/parentsandsiblings`) moved `was: "401"` -> `now: "200"`, all `verdict: ok` at the current cycle.
+
+**Live recheck (2026-11-30T18:43Z):** direct `GET .../dataflow/IMF.STA/all/latest` returned `200` in 0.67s. Clean now, consistent with the monitor's own 1543 reading.
+
+**Classification:** `gateway_issue` per the monitor (both gateway-path checks failed; nothing here says the direct/provider path was down at 1542, since no direct check failed and the live recheck now is clean). This matches the one prior episode on record (cycle 1458, resolved by 1459): a transient 401 against IMF's API, self-resolving within one cycle, not a sustained outage.
+
+**History:** second occurrence of this exact shape (both-path 401, one cycle, clean recovery), the first since cycle 1458-1459.
+
+**Recommended action:** none. One-cycle 401 episodes against IMF have now happened twice and resolved both times without intervention; continue treating a fresh one as news rather than filing on every occurrence, but a third occurrence closer in time to this one (rather than ~1080 cycles apart) would be worth a closer look at whatever credential or rate limit IMF's API is enforcing.
+
+**Could not determine:** whether the 401 at 1542 was IMF-side (a transient auth/rate-limit bounce) or some other gateway-side credential issue, since the routine cannot see IMF's provider-side logs and the direct path checks at 1542 did not probe the same dataflow in a way that would isolate it.
+
 ## 2026-11-30T12:45Z - cycle 1540
 
 **Changed:** ESTAT flapped: `gateway_issue` (cycles 1536-1537, reported in the previous entry) -> `healthy` (cycles 1538-1539, closed clean as predicted) -> `gateway_issue` again (cycle 1540, new occurrence, first cycle). Net status at this run matches net status at the last run (both `gateway_issue`), so the previous entry's open item is being updated rather than closed.

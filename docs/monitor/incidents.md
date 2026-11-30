@@ -4,6 +4,22 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-11-30T12:45Z - cycle 1540
+
+**Changed:** ESTAT flapped: `gateway_issue` (cycles 1536-1537, reported in the previous entry) -> `healthy` (cycles 1538-1539, closed clean as predicted) -> `gateway_issue` again (cycle 1540, new occurrence, first cycle). Net status at this run matches net status at the last run (both `gateway_issue`), so the previous entry's open item is being updated rather than closed.
+
+**Cycle saw:** `/api/history?hours=48` shows ESTAT healthy at 1538 and 1539, then `gateway_issue` at 1540 with the same single failing check as before: `gateway metadata: tool call list_dataflows timed out after 60.0s`. Direct metadata, direct data, and gateway data all passed at 1540; direct json is skipped by design. No contract assertions broke or appeared; `/api/contracts` `changes` is empty and the matrix shows no `broken` or new `capability_appeared` rows this cycle.
+
+**Live recheck (2026-11-30T12:44Z):** direct `GET .../dataflow/ESTAT/all/latest` (the bulk dataflow listing that `list_dataflows` has to fetch and parse) returned `200` in 32.3s for 38.5MB, essentially identical to the 31.4s/38.5MB seen during the 1536-1537 episode. Same shape: a large, slow bulk listing that outruns the gateway's 60s call deadline under load, not ESTAT being down. Could not recheck the gateway's own `list_dataflows` tool call directly: `sdmx-mcp-gateway-production.up.railway.app` is not on this routine's network allowlist.
+
+**Classification:** `gateway_issue` per the monitor, matching the already-known "ESTAT `list_dataflows` times out at 60s under load, then recovers" pattern (our own call-deadline firing, working as designed), not a new defect. This is the third time this exact shape has recurred in the last ~16 cycles (1524-1525, 1536-1537, now 1540), each closing clean within one to two cycles.
+
+**History:** cycle 1 of a fresh occurrence as of 1540; the prior occurrence (1536-1537) closed clean exactly as predicted in the previous entry's open item.
+
+**Recommended action:** watch cycle 1541 (due ~14:01Z); re-close if clean. No code change recommended; the pattern continues to match "working as designed" rather than a capacity ceiling. If this starts running three or more consecutive cycles, that would be new and worth escalating as a possible regression in call-deadline sizing or provider-side slowdown.
+
+**Could not determine:** whether this specific recurrence has any relation to Eurostat-side load at the time (e.g. a scheduled bulk publication), since the routine has no visibility into ESTAT's own operational calendar.
+
 ## 2026-11-30T06:43Z - cycle 1537
 
 **Changed:** two endpoints moved off `healthy` state since the last run (cycle 1534): ESTAT `healthy` -> `gateway_issue` (new, not yet recovered as of this cycle), and ILO `degraded` -> `healthy` (recovered, closing out the open item from the previous entry).

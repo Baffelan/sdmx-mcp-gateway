@@ -4,6 +4,40 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-01T18:43Z - cycle 1555
+
+**Changed:** ECB `provider_down` -> `healthy`.
+
+**Cycle saw:** ECB recovered already at cycle 1553 (2026-12-01T14:01:22Z),
+two hours after the outage first appeared at cycle 1552. It stayed healthy
+through cycles 1554 and 1555 (current), so the recovery is not a single-cycle
+blip that might still be flapping; it has held for three consecutive cycles
+(6 hours).
+
+**Live recheck (2026-12-01T18:43Z):** `GET
+https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest` -> `200`.
+Confirms the monitor's current reading; no disagreement between cycle and
+live state this time.
+
+**Classification:** `healthy` per the monitor, both gateway and direct paths
+passing. The prior outage was `provider_down` (both paths failing the same
+way), so this closes as a provider-side blip with no gateway code involved.
+
+**History:** single-cycle outage (cycle 1552 only), resolved by 1553, no
+recurrence since. Closing the open item from the previous entry.
+
+**Recommended action:** none. Treat as closed; re-open only if ECB fails
+again.
+
+**Could not determine:** the root cause on ECB's side (no status page
+checked); not needed since the outage already cleared before this run
+started.
+
+No other endpoint changed status in the cycles since the last run (1553-1555
+all healthy except the ECB row above). `/api/contracts` showed only the known
+cosmetic `encoding:structure_xml` charset/version attribute order flip, this
+time for ABS and ILO, verdict unchanged at `ok` -> not an incident.
+
 ## 2026-12-01T12:44Z - cycle 1552
 
 **Changed:** three things since the last recorded state (cycle 1549, all twelve

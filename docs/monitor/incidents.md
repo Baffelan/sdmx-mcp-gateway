@@ -4,6 +4,22 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-01T00:44Z - cycle 1546
+
+**Changed:** ILO `healthy` -> `degraded` (cycle 1546, compared against the last recorded state at cycle 1543). Cycles 1544 and 1545 in between both show `healthy`, so this is a fresh single-cycle occurrence, not something that was already building.
+
+**Cycle saw:** `failing: ['direct metadata: HTTP 403', 'direct data: HTTP 403', 'direct json: HTTP 403']`. Gateway metadata and gateway data both passed (`ok: true`, 9013ms and 8735ms respectively, 120 observations, no errors). Direct metadata, direct data, and direct json all returned `HTTP 403` in under 900ms each. The contract check cascaded from the same block: `constraint:availableconstraint` and all seven `references:*` assertions flipped to `verdict: broken` because their direct-path probes also got 403 instead of the expected 200/500 -> this is the same root cause surfacing eight times in the contract matrix, not eight independent contract regressions.
+
+**Live recheck (2026-12-01T00:44Z):** direct metadata (`GET /dataflow/ILO/DF_GED_XLU1_SEX_HHT_CHL_RT/latest`), direct data (`GET /data/ILO,DF_GED_XLU1_SEX_HHT_CHL_RT/ITA.....?firstNObservations=1`), and the same URL with the SDMx-JSON `Accept` header all returned `200`, including on three repeated metadata requests a second apart. Other providers (ECB, OECD, Stats NZ) answered normally in the same window, ruling out a network-wide problem on this routine's side. So the 403 had already cleared by recheck time, same as every prior occurrence of this signature.
+
+**Classification:** `degraded` per the monitor (gateway path healthy, direct path failing) -> provider-side, matches the long-standing ILO Cloudflare/WAF-shaped 403 pattern, not a gateway bug. Nothing here points at `tools/sdmx_tools.py` or any gateway code path; the gateway's own request to ILO succeeded throughout.
+
+**History:** this is the same chronic pattern tracked in prior runs' `open_items`, with earlier occurrences at cycles 1486, 1510, 1522, 1532, 1534, and 1534-1537 (closed clean at 1535-1537), each recovering within one to two cycles. This is now the next occurrence in that series; it recovered within the same cycle the live recheck ran.
+
+**Recommended action:** none. This fits the established recovery window exactly (single cycle, already clear by recheck) and the previous run explicitly flagged "continue treating a fresh 403 as news," which this entry does. No code or config change indicated.
+
+**Could not determine:** what triggers ILO's WAF to block the direct path intermittently while leaving the gateway path untouched; the routine has no visibility into ILO's edge/WAF logs, only the pattern of when it fires and clears.
+
 ## 2026-11-30T18:43Z - cycle 1543
 
 **Changed:** two things since the last run (cycle 1540, compared via `/api/history?hours=48` across cycles 1540-1543).

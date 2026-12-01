@@ -4,6 +4,99 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-01T12:44Z - cycle 1552
+
+**Changed:** three things since the last recorded state (cycle 1549, all twelve
+endpoints healthy), found by scanning `/api/history?hours=48` across cycles
+1550-1552.
+
+1. ECB: `healthy` -> `provider_down`, first seen at cycle 1552 (the current
+   cycle), still failing at the moment of this run. This is explicitly called
+   out in this skill as no longer a known failure pattern (the old
+   `HTTP 406 from provider` issue was fixed and ECB has been healthy since
+   cycle 43), so this is news, not a repeat.
+2. IMF: `healthy` -> `degraded` at cycle 1551, recovered by 1552. Both-path
+   401, matching the chronic single-cycle 401 episode already tracked in
+   `open_items` (prior occurrences: cycle 1458, cycle 1542).
+3. ESTAT: `healthy` -> `gateway_issue` at cycle 1551, recovered by 1552.
+   `failing: ['gateway metadata: Error:']`, the chronic empty-error-message
+   bug (`tools/sdmx_tools.py`, `except Exception as e: return {"error": str(e), ...}`
+   around lines 208-210), last traced on ESTAT at cycle 1467.
+
+**ECB - cycle saw:** `failing: ["gateway metadata: Error: Server error '503
+Service Temporarily Unavailable' for url 'https://data-api.ecb.europa.eu/service/dataflow/ECB/a...",
+"direct metadata: HTTP 503", "direct data: HTTP 503"]`. Both gateway and
+direct paths failed with the same 503.
+
+**ECB - live recheck (2026-12-01T12:44Z):** `GET
+https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest?references=none`
+-> `503`. `GET https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A`
+-> `503`. Even the bare service root (`https://data-api.ecb.europa.eu/service/`)
+returned `503`. In the same window, OECD's direct dataflow listing answered
+`200` normally, ruling out a network problem on this routine's side. ECB is
+genuinely down right now, not a transient blip that already cleared.
+
+**ECB - classification:** `provider_down` per the monitor (both gateway and
+direct paths fail the same way) -> provider-side, theirs to fix, nothing
+indicated in our code.
+
+**ECB - history:** brand new. No ECB failure anywhere in the 48-hour history
+window before cycle 1552, and no prior ECB entry in this report since the
+fixed `406` issue closed before cycle 43.
+
+**ECB - recommended action:** watch the next cycle. If ECB is still down then,
+treat it as a genuine multi-cycle outage on their side rather than a one-off
+503, since 503 from a provider's edge during a deploy or maintenance window is
+plausible but unconfirmed.
+
+**IMF - cycle saw:** `failing: ['gateway data: probe status: error; HTTP 401
+from provider.', 'direct metadata: HTTP 401', 'direct data: HTTP 401']` at
+cycle 1551, cleared by 1552 (confirmed healthy in both the history series and
+a live recheck of IMF's dataflow listing, which returned `200`).
+
+**IMF - classification:** `degraded` at the time, both paths affected ->
+provider-side, same shape as the two prior episodes.
+
+**IMF - history:** third occurrence of this pattern (cycle 1458, cycle 1542,
+now cycle 1551). The gap from 1542 to 1551 is about 18 hours, closer together
+than the roughly 7-day gap between the first two occurrences.
+
+**IMF - recommended action:** no code change yet, but the shrinking gap
+between occurrences is worth tracking. If a fourth occurrence lands within
+days rather than weeks, that would support looking at IMF's rate-limit or
+auth-token refresh behavior rather than continuing to treat each one as an
+isolated blip.
+
+**ESTAT - cycle saw:** `failing: ['gateway metadata: Error:']` at cycle 1551,
+cleared by 1552 (confirmed healthy in history and a live recheck of ESTAT's
+dataflow listing, `200` in 34.3s).
+
+**ESTAT - classification:** `gateway_issue` -> ours. The empty message after
+`Error:` is the known bug where `tools/sdmx_tools.py` catches a bare
+`Exception` and returns `str(e)`, which is empty for some exception types.
+This is not the `list_dataflows` 60s timeout pattern (different failing
+signature, "gateway metadata" not "gateway data", and it only ran one cycle
+here instead of the usual two or more).
+
+**ESTAT - history:** recurrence of the chronic empty-error bug, last traced at
+cycle 1467 (about 84 cycles / a week ago). Still unfixed.
+
+**ESTAT - recommended action:** unchanged recommendation from prior runs: log
+`repr(e)` or `type(e).__name__` instead of bare `str(e)` in the exception
+handler so a future occurrence actually says what failed.
+
+**Contracts:** no `broken` or new `capability_appeared` verdicts. The
+`/api/contracts` `changes` array (computed against the immediately preceding
+cycle, not against cycle 1549) shows the IMF 401->200 recovery reflected
+across its assertions, and ILO's `encoding:structure_xml` charset/version
+attribute order flipped again (cosmetic, verdict stays `ok`, same pattern
+noted in prior runs). STATSNZ `auth:listing` is still `capability_appeared`,
+unchanged, not re-reported as new.
+
+**Could not determine:** whether ECB's 503 is a deploy/maintenance window or
+the start of a longer outage; only one cycle of data exists at the time of
+this run.
+
 ## 2026-12-01T00:44Z - cycle 1546
 
 **Changed:** ILO `healthy` -> `degraded` (cycle 1546, compared against the last recorded state at cycle 1543). Cycles 1544 and 1545 in between both show `healthy`, so this is a fresh single-cycle occurrence, not something that was already building.

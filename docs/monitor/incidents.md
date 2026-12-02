@@ -4,6 +4,43 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-02T06:43Z - cycle 1561
+
+**Changed:** ILO `degraded` -> `healthy` (closed recovery).
+
+**Cycle saw:** at cycle 1561 (2026-12-02T06:01:22Z), all twelve of ILO's
+contract assertions read `ok` or `ignored` at their normal expected values.
+The five that broke at cycle 1558 (`auth:listing`, `constraint:availableconstraint`,
+`errors:missing_artefact`, `references:all`, `references:contentconstraint`)
+are all back: `auth:listing` 200, `constraint:availableconstraint` 500 (the
+expected architectural value), `errors:missing_artefact` 404,
+`references:all` 200, `references:contentconstraint` 200 (verdict `ignored`,
+the expected standing behavior). The core checks (gateway metadata, gateway
+data, direct metadata, direct data, direct json) stayed `ok: true` the whole
+way through, as they had at 1558 too.
+
+**Live recheck:** the monitor's own direct-path checks at cycle 1561 are
+~41 minutes old and already show 200s across the board. An independent
+`curl` against `sdmx.ilo.org` without the monitor's exact headers got `403`
+(and `406` with a plain `Accept`/User-Agent added), consistent with ILO's
+known header-fingerprinting WAF rather than a fresh outage; not treated as a
+live-recheck failure since the monitor's own same-cycle direct checks
+already succeeded cleanly with real headers.
+
+**Classification:** provider-side, closing out the contract-only 403 episode
+opened at cycle 1558. This is exactly the outcome anticipated in that
+entry's open item.
+
+**History:** this exact episode ran a single cycle (1558 only) before
+clearing; no recurrence through cycle 1561.
+
+**Recommended action:** none. No gateway code change needed. Continue
+treating any future ILO 403 -- core-check-level or contract-only -- as news
+to report, per the existing chronic-pattern tracking.
+
+**Could not determine:** nothing outstanding for this episode; it closed
+clean.
+
 ## 2026-12-02T00:43Z - cycle 1558
 
 **Changed:** ILO `healthy` -> `degraded` (contract probes only; core checks

@@ -4,6 +4,74 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-02T00:43Z - cycle 1558
+
+**Changed:** ILO `healthy` -> `degraded` (contract probes only; core checks
+stayed passing).
+
+**Cycle saw:** at cycle 1558 (2026-12-02T00:01:22Z), five of ILO's twelve
+contract assertions flipped to HTTP 403: `auth:listing` (expected open/200,
+observed 403, "provider now demands credentials"), `constraint:availableconstraint`
+(expected 500, observed 403), `errors:missing_artefact` (expected 404,
+observed 403), `references:all` (expected 200, observed 403), and
+`references:contentconstraint` (expected 200, observed 403). The other seven
+assertions (`references:children`, `references:descendants`, `references:none`,
+`references:parents`, `references:parentsandsiblings`, `constraint:type`,
+`dialect:sdmx3`) stayed at their normal values. The core checks the gateway
+tools actually use -- gateway metadata, gateway data, direct metadata, direct
+data, direct json -- all passed (`ok: true`) this same cycle, with real
+observation data returned. `/api/history` still shows cycle 1558 as `healthy`
+for ILO with no failing checks; this is the known standing monitor bug
+(status computed without contracts) actually showing up this run, not a new
+problem.
+
+**Live recheck (2026-12-02T00:43Z, ~40 minutes after the cycle):** all five
+URLs re-tested directly against `sdmx.ilo.org`, unauthenticated where the
+probe is unauthenticated:
+- `GET /rest/dataflow/ILO/DF_GED_XLU1_SEX_HHT_CHL_RT/latest` -> `200`
+- `GET /rest/availableconstraint/ILO,DF_GED_XLU1_SEX_HHT_CHL_RT,latest/ITA.....` -> `500`
+- `GET /rest/dataflow/ILO/NONEXISTENT_XYZ_2026/latest` -> `404`
+- `GET /rest/dataflow/ILO/DF_GED_XLU1_SEX_HHT_CHL_RT/latest?references=all` -> `200`
+- `GET /rest/dataflow/ILO/DF_GED_XLU1_SEX_HHT_CHL_RT/latest?references=contentconstraint` -> `200`
+
+All five are back to their normal pre-break codes. The episode had already
+cleared by the time of this live recheck; other providers (ABS, ECB, IMF)
+all answered normally in the same window, so this was not a network problem
+on the routine's side.
+
+**Classification:** provider-side, matching ILO's known chronic
+Cloudflare/WAF-shaped 403 pattern (prior occurrences: 1486, 1510, 1522, 1532,
+1534, 1535-1537, 1546). This occurrence has a different shape than the prior
+ones: earlier episodes hit the core direct metadata/data/json checks
+themselves; this one left those checks untouched and instead blocked five of
+the twelve contract probes, which use less common query shapes
+(`references=all`, `references=contentconstraint`, the unauthenticated
+listing request, the deliberately-missing-artefact lookup, and
+`/availableconstraint/`). The gateway's own tool-facing traffic was
+unaffected throughout.
+
+**History:** new as of cycle 1558 as a contract-only event; this exact shape
+(checks clean, contract probes blocked) has not been seen in prior ILO
+episodes. The core-check-level 403 pattern was last seen at cycle 1546,
+closed by 1547, and stayed clean through 1557.
+
+**Recommended action:** no gateway code change needed; this reads as the
+same provider-side WAF behavior as before, just triggered by a different
+subset of request shapes this time. Worth watching whether future ILO
+episodes keep hitting only the contract probes (WAF differentiating by query
+shape) rather than the core checks (WAF blocking the whole origin); if that
+pattern holds, it means the gateway's real traffic is lower-risk from this
+WAF than the monitor's own diagnostic probes are.
+
+**Could not determine:** why this subset of query shapes specifically
+triggered the WAF this time (rate, IP reputation, or something about the
+query parameters themselves is not visible from here), or whether it
+correlates with ILO-side load. Also could not determine, since
+`/api/history` does not carry contract data, whether this exact contract-only
+shape has occurred before cycle 1535 (history only reaches back 48 hours from
+each run, and contract-level detail is only visible in `/api/status` and
+`/api/contracts`, not retained anywhere the routine can see further back).
+
 ## 2026-12-01T18:43Z - cycle 1555
 
 **Changed:** ECB `provider_down` -> `healthy`.

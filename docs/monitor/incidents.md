@@ -4,6 +4,51 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-02T12:42Z - cycle 1564
+
+**Changed:** ESTAT `healthy` -> `gateway_issue` -> `healthy` (flap between runs,
+already resolved).
+
+**Cycle saw:** at cycle 1563 (2026-12-02T10:01:22Z), ESTAT's gateway metadata
+check failed with `Error:` (empty message). Direct path checks were not
+listed as failing, so this was gateway-side only. By cycle 1564
+(2026-12-02T12:01:22Z, the newest cycle as of this run), all five of ESTAT's
+checks (gateway metadata, gateway data, direct metadata, direct data, direct
+json) read `ok: true` again, and `/api/status` shows ESTAT `healthy` with no
+broken or informational contract entries.
+
+**Live recheck:** not run separately; the monitor's own next cycle (1564,
+~41 minutes old at the time of this run) already re-checked and passed
+cleanly, which is the same evidence a manual recheck would produce.
+
+**Classification:** `gateway_issue` -> this is ours, not ESTAT's. The empty
+`Error:` message matches the known bug in `tools/sdmx_tools.py`, where a bare
+`except Exception` returns `str(e)` and produces no useful detail when the
+underlying exception message is empty.
+
+**History:** this is a recurrence of a chronic pattern, not a new bug. Prior
+occurrences of this exact empty-message shape: cycle 1551 (recovered by
+1552). Before that, a separate but related chronic pattern is ESTAT's
+`list_dataflows` 60s call-deadline timeout (cycles 54-55, 1524-1525,
+1536-1537, 1540-1542), which is a different failure shape (timeout, not an
+empty error) but the same endpoint. This occurrence (1563) ran a single
+cycle before clearing.
+
+**Recommended action:** no immediate action; this is the same single-cycle,
+self-recovering shape seen before. Worth fixing eventually: log
+`repr(e)` or `type(e).__name__` instead of `str(e)` in the ESTAT metadata
+error path so a future occurrence actually says something.
+
+**Could not determine:** what the underlying exception actually was, since
+the gateway only recorded an empty string. The monitor does not expose
+enough detail to tell whether this was a timeout, a connection reset, or
+something else on Eurostat's side.
+
+**Also noted, not an incident:** `ABS` and `ILO` both flipped their
+`encoding:structure_xml` attribute order (`version` then `charset` -> `charset`
+then `version`) between cycle 1561 and 1564. Verdict stayed `ok` for both;
+this is the known cosmetic flip already tracked as non-actionable.
+
 ## 2026-12-02T06:43Z - cycle 1561
 
 **Changed:** ILO `degraded` -> `healthy` (closed recovery).

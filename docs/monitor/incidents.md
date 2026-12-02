@@ -4,6 +4,46 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-02T18:43Z - cycle 1567
+
+**Changed:** ILO `healthy` -> `degraded` -> `healthy` (flap between runs,
+already resolved).
+
+**Cycle saw:** at cycle 1565 (2026-12-02T14:01:22Z), ILO's three direct-path
+checks (metadata, data, json) all failed with `HTTP 403`. Gateway-path checks
+were not listed as failing, so the gateway itself kept working throughout. By
+cycle 1566 (2026-12-02T16:01:22Z) all checks read `ok: true` again, and the
+newest cycle as of this run (1567, 2026-12-02T18:01:22Z) shows ILO `healthy`
+with no broken or informational contract entries beyond the long-standing
+`references:contentconstraint` (`ignored`, architectural, not an incident).
+
+**Live recheck:** `GET https://sdmx.ilo.org/rest/dataflow/ILO/all/latest`
+returned `HTTP 200` just now, confirming the direct path is clear, consistent
+with what cycles 1566-1567 already showed. All other endpoints were healthy
+in the same cycle, so this was not a network-wide problem on the monitor's
+side.
+
+**Classification:** provider-side. This is the chronic Cloudflare/WAF-shaped
+403 pattern on ILO's direct path noted in prior runs (`config.py`'s ILO entry
+notes nothing about this; it is purely the provider edge blocking direct
+requests intermittently). Gateway path was unaffected, so this is not a
+`gateway_issue` and nothing in our code needs fixing.
+
+**History:** recurrence of a known chronic pattern, not new. Prior core-check
+403 occurrences: cycles 1486, 1510, 1522, 1532, 1534, 1535-1537, 1546, each
+recovering within one to two cycles. This occurrence (1565) follows the same
+shape, recovering in a single cycle (healthy again by 1566), after a gap of
+19 cycles (roughly 38 hours) since the last occurrence at 1546.
+
+**Recommended action:** no action; this continues to behave as an
+intermittent provider-edge block, not a capacity or code problem. Keep
+treating each fresh occurrence as news per standing guidance, since the
+pattern's frequency or duration could still change.
+
+**Could not determine:** why ILO's edge intermittently 403s the direct path
+only (no error body or rate-limit header was captured by the monitor to
+distinguish WAF throttling from a deliberate block).
+
 ## 2026-12-02T12:42Z - cycle 1564
 
 **Changed:** ESTAT `healthy` -> `gateway_issue` -> `healthy` (flap between runs,

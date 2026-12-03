@@ -2,10 +2,19 @@
 Unit tests for utility functions.
 """
 
+import json
+
 import pytest
+
+from config import SDMX_ENDPOINTS
+from resources.sdmx_resources import get_agency_info, list_known_agencies
 from utils import (
-    validate_dataflow_id, validate_sdmx_key, validate_provider, validate_period,
-    filter_dataflows_by_keywords, KNOWN_AGENCIES, SDMX_FORMATS
+    SDMX_FORMATS,
+    filter_dataflows_by_keywords,
+    validate_dataflow_id,
+    validate_period,
+    validate_provider,
+    validate_sdmx_key,
 )
 
 
@@ -174,16 +183,12 @@ class TestFilteringFunctions:
 class TestConstants:
     """Test constant definitions."""
     
-    def test_known_agencies_structure(self):
-        """Test that known agencies have required fields."""
-        for agency_id, agency_info in KNOWN_AGENCIES.items():
-            assert "name" in agency_info
-            assert "base_url" in agency_info
-            assert "description" in agency_info
-            assert isinstance(agency_info["name"], str)
-            assert isinstance(agency_info["base_url"], str)
-            assert isinstance(agency_info["description"], str)
-            assert agency_info["base_url"].startswith(("http://", "https://"))
+    def test_agency_resources_cover_every_configured_endpoint(self):
+        """sdmx://agencies must not drift from the endpoints the gateway can actually query."""
+        assert set(json.loads(list_known_agencies())) == set(SDMX_ENDPOINTS)
+        estat = json.loads(get_agency_info("estat"))
+        assert estat["base_url"] == SDMX_ENDPOINTS["ESTAT"]["base_url"]
+        assert "error" in json.loads(get_agency_info("EUROSTAT"))
     
     def test_sdmx_formats_structure(self):
         """Test that SDMX formats have required fields."""

@@ -13,35 +13,6 @@ SDMX_NAMESPACES = {
     "com": "http://www.sdmx.org/resources/sdmxml/schemas/v2_1/common",
 }
 
-# Known SDMX agencies and their endpoints
-KNOWN_AGENCIES = {
-    "SPC": {
-        "name": "Secretariat of the Pacific Community",
-        "base_url": "https://stats-sdmx-disseminate.pacificdata.org/rest",
-        "description": "Pacific regional statistics",
-    },
-    "ECB": {
-        "name": "European Central Bank",
-        "base_url": "https://sdw-wsrest.ecb.europa.eu/service",
-        "description": "European financial and economic statistics",
-    },
-    "OECD": {
-        "name": "Organisation for Economic Co-operation and Development",
-        "base_url": "http://stats.oecd.org/sdmx-json",
-        "description": "OECD countries economic and social statistics",
-    },
-    "EUROSTAT": {
-        "name": "Statistical Office of the European Union",
-        "base_url": "http://ec.europa.eu/eurostat/SDMX/diss-web/rest/",
-        "description": "European Union official statistics",
-    },
-    "ILO": {
-        "name": "International Labour Organization",
-        "base_url": "https://www.ilo.org/sdmx/rest",
-        "description": "Labour and employment statistics worldwide",
-    },
-}
-
 # SDMX data formats and their specifications
 SDMX_FORMATS = {
     "csv": {

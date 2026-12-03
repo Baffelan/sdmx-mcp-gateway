@@ -15,6 +15,7 @@ from contextlib import AsyncExitStack
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import Implementation
 
 from endpoints_config import Endpoint
 from storage import CheckResult
@@ -88,7 +89,12 @@ class GatewaySession:
             )
             read_stream, write_stream = transport[0], transport[1]
             self._session = await self._stack.enter_async_context(
-                ClientSession(read_stream, write_stream)
+                ClientSession(
+                    read_stream,
+                    write_stream,
+                    # Lets gateway usage logs tell monitor polling apart from real clients.
+                    client_info=Implementation(name="sdmx-monitor", version="0.1.0"),
+                )
             )
             await self._session.initialize()
         except BaseException:

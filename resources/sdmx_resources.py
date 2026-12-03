@@ -3,23 +3,34 @@ SDMX-specific MCP resources for metadata browsing.
 """
 
 import json
-from utils import KNOWN_AGENCIES
+
+from config import SDMX_ENDPOINTS
+
+
+def _agency_summary(key: str) -> dict[str, str]:
+    endpoint = SDMX_ENDPOINTS[key]
+    return {
+        "name": endpoint["name"],
+        "agency_id": endpoint["agency_id"],
+        "base_url": endpoint["base_url"],
+        "description": endpoint["description"],
+    }
 
 
 def list_known_agencies() -> str:
-    """List of well-known SDMX data agencies and their endpoints."""
-    return json.dumps(KNOWN_AGENCIES, indent=2)
+    """List the SDMX providers this gateway is configured for, keyed by endpoint key."""
+    return json.dumps({key: _agency_summary(key) for key in SDMX_ENDPOINTS}, indent=2)
 
 
 def get_agency_info(agency_id: str) -> str:
-    """Get information about a specific SDMX data agency."""
-    if agency_id.upper() in KNOWN_AGENCIES:
-        return json.dumps(KNOWN_AGENCIES[agency_id.upper()], indent=2)
-    else:
-        return json.dumps({
-            "error": f"Unknown agency: {agency_id}",
-            "available_agencies": list(KNOWN_AGENCIES.keys())
-        }, indent=2)
+    """Get information about one configured SDMX provider by endpoint key."""
+    key = agency_id.upper()
+    if key in SDMX_ENDPOINTS:
+        return json.dumps(_agency_summary(key), indent=2)
+    return json.dumps({
+        "error": f"Unknown agency: {agency_id}",
+        "available_agencies": list(SDMX_ENDPOINTS),
+    }, indent=2)
 
 
 def get_sdmx_format_guide() -> str:

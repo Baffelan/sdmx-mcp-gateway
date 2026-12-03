@@ -70,21 +70,25 @@ Traditional SDMX queries with `references=all` return 100KB+ of XML metadata, ov
 
 ```
 sdmx-mcp-gateway/
-├── main_server.py              # FastMCP server with CLI
+├── main_server.py              # FastMCP server, tool/resource/prompt registration, CLI
 ├── app_context.py              # Lifespan management & shared resources
-├── config.py                   # Endpoint configuration
+├── session_manager.py          # Per-session client pools and caches
+├── config.py                   # Endpoint registry (SDMX_ENDPOINTS) and provider quirks
 ├── sdmx_progressive_client.py  # SDMX 2.1 REST client
 ├── utils.py                    # Validation & utilities
 ├── models/
 │   ├── __init__.py
-│   └── schemas.py              # Pydantic output schemas
+│   ├── schemas.py              # Pydantic output schemas
+│   └── sdmx_types.py           # Internal TypedDicts
 ├── tools/
 │   ├── sdmx_tools.py           # Discovery tools implementation
-│   └── endpoint_tools.py       # Endpoint management
+│   ├── probing_tools.py        # probe_data_url, suggest_nonempty_queries
+│   └── reference_metadata.py   # Reference metadata tools
 ├── resources/
 │   └── sdmx_resources.py       # MCP resources
 ├── prompts/
 │   └── sdmx_prompts.py         # Guided prompts
+├── monitor/                    # Separate health-monitor service (own pyproject)
 └── tests/                      # Test suite
 ```
 
@@ -104,6 +108,12 @@ sdmx-mcp-gateway/
 | `build_key`              | Construct SDMX key                        | `KeyBuildResult`            |
 | `build_data_url`         | Generate data retrieval URL               | `DataUrlResult`             |
 | `get_codelist`           | Browse specific codelist                  | `dict`                      |
+| `get_code_usage`         | Check which codes actually have data      | `CodeUsageResult`           |
+| `check_time_availability` | Check whether a period is likely to have data | `TimeAvailabilityResult` |
+| `find_code_usage_across_dataflows` | Find every dataflow with data for a code | `CrossDataflowCodeUsageResult` |
+| `compare_dataflow_dimensions` | Compare dimensions across two dataflows | `DataflowDimensionComparisonResult` |
+| `probe_data_url`         | Test whether an exact data query returns data | `ProbeResult`           |
+| `suggest_nonempty_queries` | Suggest nearby non-empty queries        | `SuggestionResult`          |
 
 Every dataflow returned by `list_dataflows` and `get_dataflow_structure` carries a `structure_url`: the provider's full-structure query (`references=all`) for that dataflow, dataflow plus DSD plus every codelist in one request. Progressive discovery keeps that payload out of the model's context; the URL lets a downstream parser fetch it once when it needs the whole thing, for example [SDMXerWizard](https://github.com/Baffelan/SDMXerWizard.jl)'s `load_schema(url=...)`.
 
@@ -179,6 +189,7 @@ The session default is set once at startup from the `SDMX_ENDPOINT` env var and 
 | `ABS`    | Australian Bureau of Statistics  | Australian official statistics        | Actual (single) |
 | `ILO`    | International Labour Organization | Labour and employment statistics     | Actual (single) |
 | `ESTAT`  | Eurostat                         | European Union official statistics    | None |
+| `STATSNZ` | Stats NZ (Aotearoa Data Explorer) | New Zealand official statistics (needs `SDMX_STATSNZ_KEY`) | Actual (single) |
 
 Target a provider per call:
 
@@ -191,7 +202,7 @@ get_dataflow_structure(dataflow_id="DF_CPI", endpoint="FBOS")
 list_dataflows(limit=10)
 ```
 
-See `docs/ENDPOINT_CONFIGURATION.md` for provider-specific behaviours and constraint strategies.
+Provider-specific behaviours and constraint strategies live in `SDMX_ENDPOINTS` in `config.py`; the module docstring explains each strategy.
 
 ## Installation
 
@@ -707,7 +718,7 @@ All tools return Pydantic models with validated, typed data:
 ## Testing
 
 ```bash
-# Run all tests
+# Run all tests (tests/e2e calls live providers; tests/scripts is excluded)
 uv run pytest
 
 # Run with coverage
@@ -723,9 +734,7 @@ uv run pytest tests/e2e/
 
 ### Multi-User Endpoint Isolation
 
-Each MCP session has its own client pool (one `SDMXProgressiveClient` per endpoint it has touched) and its own mismatch-hint registry. STDIO mode uses a single session; HTTP transport uses `Mcp-Session-Id` headers for per-user isolation. Sessions timeout after 30 minutes of inactivity. The session default endpoint is immutable at runtime — set it via the `SDMX_ENDPOINT` env var at server startup.
-
-See `docs/MULTI_USER_CONSIDERATIONS.md` for production deployment details.
+Each MCP session has its own client pool (one `SDMXProgressiveClient` per endpoint it has touched) and its own mismatch-hint registry. STDIO mode uses a single session; HTTP transport uses `Mcp-Session-Id` headers for per-user isolation. Session state lives until the MCP session ends. The session default endpoint is immutable at runtime — set it via the `SDMX_ENDPOINT` env var at server startup.
 
 ## Project Status
 
@@ -735,11 +744,8 @@ See `docs/MULTI_USER_CONSIDERATIONS.md` for production deployment details.
 | Structured outputs        | ✅ Complete |
 | Streamable HTTP transport | ✅ Complete |
 | Lifespan context          | ✅ Complete |
-| Elicitation support       | ✅ Complete |
 | Icons & metadata          | 🔄 Pending  |
 | Documentation             | ✅ Complete |
-
-See `TODO.md` for detailed modernization progress.
 
 ## Contributing
 
@@ -759,4 +765,4 @@ Key areas for contribution:
 
 ## License
 
-MIT License - See LICENSE file for details.
+MIT License (declared in `pyproject.toml`).

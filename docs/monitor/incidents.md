@@ -4,6 +4,48 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-03T06:43Z - cycle 1573
+
+**Changed:** ILO `gateway_issue` -> `healthy` (recovered; this closes out the
+occurrence opened at cycle 1570 and reported above).
+
+### ILO: gateway data path recovered by the next cycle
+
+**Cycle saw:** at cycle 1570 ILO's gateway data check read `probe status:
+error; HTTP 403 from provider.`, the occurrence reported in the previous run.
+History (`/api/history?hours=48`) shows ILO back to `healthy`, no failing
+checks, at cycle 1571 (2026-12-03T02:01:22Z) and has stayed `healthy` through
+cycles 1572 and 1573 (latest, 2026-12-03T06:01:22Z). The current `/api/status`
+cycle shows all 12 endpoints `healthy`, `stale: false`, `gateway_up: true`.
+
+**Live recheck:** none needed; the monitor's own cycle 1573 finished minutes
+before this run and already shows ILO clean on every check.
+
+**Classification:** confirms the previous entry's read: `gateway_issue` by
+the monitor's rule, but this exact one-cycle-and-gone shape matches the
+chronic intermittent provider-edge block already tracked in `open_items`,
+not a code defect. Resolved after a single cycle, consistent with every
+prior occurrence of this signature.
+
+**History:** new at cycle 1570, recovered by cycle 1571, held healthy through
+1573. Closing the open item from the previous run; re-open only if this exact
+gateway-only 403 shape recurs.
+
+**Recommended action:** none. Continue treating a fresh occurrence of this
+shape as routine unless it starts running longer than one or two cycles.
+
+**Could not determine:** nothing outstanding; this entry only confirms
+recovery of an already-reported occurrence.
+
+### Also checked, no change
+
+Contract matrix at cycle 1573 shows one `changes` entry (ILO
+`encoding:structure_xml` `was: 403` -> `now:` normal content-type, `verdict:
+ok`), the same recovery reflected above, not a new assumption break. The
+`STATSNZ auth:listing` `capability_appeared` entry is present in the matrix
+but is the long-standing one first seen at cycle 60 (not in the `changes`
+array this cycle); no new contract break or capability appeared.
+
 ## 2026-12-03T00:43Z - cycle 1570
 
 **Changed:** (1) ILO `healthy` -> `gateway_issue`, still showing that way as

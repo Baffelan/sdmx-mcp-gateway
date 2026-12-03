@@ -361,30 +361,77 @@ the next run inherits it by branching from `main`. `git push` cannot target
 `main`, but the GitHub API can, and the proxy substitutes real credentials on
 requests to `api.github.com`.
 
+Run this block as written. It exports `BRANCH` and `SUBJECT` (the inline Python
+reads them from the environment; a plain assignment leaves them invisible and the
+PR body empty), polls until GitHub has computed mergeability (merging a PR the
+instant it is created is refused while GitHub is still computing), and prints
+every API response that is not a success.
+
 ```bash
 REPO=Baffelan/sdmx-mcp-gateway
-BRANCH=$(git rev-parse --abbrev-ref HEAD)
-SUBJECT=$(git log -1 --format=%s)
+API="https://api.github.com/repos/$REPO"
+export BRANCH=$(git rev-parse --abbrev-ref HEAD)
+export SUBJECT=$(git log -1 --format=%s)
 AUTH="Authorization: Bearer ${GH_TOKEN:-proxy-injected}"
+gh_api() { curl -s --max-time 60 -H "$AUTH" -H "Accept: application/vnd.github+json" "$@"; }
+json_get() { python3 -c "import json,sys
+try: d = json.load(sys.stdin)
+except ValueError: d = {}
+print(d.get('$1', '') if isinstance(d, dict) else '')"; }
 
-PR=$(curl -s -X POST -H "$AUTH" -H "Accept: application/vnd.github+json" \
-  "https://api.github.com/repos/$REPO/pulls" \
-  -d "$(python3 -c "import json,os;print(json.dumps({'title':os.environ['SUBJECT'],'head':os.environ['BRANCH'],'base':'main','body':'Automated monitor triage run.'}))")" \
-  | python3 -c "import json,sys; print(json.load(sys.stdin).get('number',''))")
+BODY=$(python3 -c "import json,os;print(json.dumps({'title':os.environ['SUBJECT'],'head':os.environ['BRANCH'],'base':'main','body':'Automated monitor triage run.'}))")
+PR=""
+for attempt in 1 2 3; do
+  RESP=$(gh_api -X POST "$API/pulls" -d "$BODY")
+  PR=$(printf '%s' "$RESP" | json_get number)
+  [ -n "$PR" ] && break
+  # An earlier attempt may have created it ("A pull request already exists").
+  PR=$(gh_api "$API/pulls?head=${REPO%%/*}:$BRANCH&state=open" \
+    | python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['number'] if isinstance(d,list) and d else '')" 2>/dev/null)
+  [ -n "$PR" ] && break
+  echo "PR create attempt $attempt failed: $RESP"
+  sleep 10
+done
+echo "PR: ${PR:-none}"
 
-echo "PR: $PR"
-[ -n "$PR" ] && curl -s -X PUT -H "$AUTH" -H "Accept: application/vnd.github+json" \
-  "https://api.github.com/repos/$REPO/pulls/$PR/merge" \
-  -d '{"merge_method":"squash"}'
+MERGED=""
+if [ -n "$PR" ]; then
+  for attempt in 1 2 3; do
+    for _ in $(seq 1 20); do   # mergeable is null while GitHub computes it
+      MERGEABLE=$(gh_api "$API/pulls/$PR" | json_get mergeable)
+      [ "$MERGEABLE" = "None" ] || [ -z "$MERGEABLE" ] || break
+      sleep 3
+    done
+    RESP=$(gh_api -X PUT "$API/pulls/$PR/merge" -d '{"merge_method":"squash"}')
+    MERGED=$(printf '%s' "$RESP" | json_get merged)
+    [ "$MERGED" = "True" ] && break
+    echo "merge attempt $attempt (mergeable=$MERGEABLE) failed: $RESP"
+    [ "$MERGEABLE" = "False" ] && break   # a real conflict; see below
+    sleep 10
+  done
+fi
+echo "merged: ${MERGED:-no}"
 ```
 
-Export `SUBJECT` and `BRANCH` before the python call so the JSON is built
-safely rather than by string interpolation.
+If the merge failed with `mergeable=False`, `main` moved after this run branched
+(another run merged in between). Bring `main` into the branch and push again;
+this is an ordinary push of the branch you are on, never a force-push:
 
-If the PR cannot be created or merged, **do not treat that as failure of the
-run**: the findings are already committed and pushed on the branch, and the
-state-discovery step above will find them next time. Report what the API
-returned and carry on.
+```bash
+git fetch origin main
+git merge origin/main
+```
+
+Resolve conflicts by keeping both sides: in `docs/monitor/incidents.md` keep every
+entry from both, newest first (this run's entry on top); in
+`docs/monitor/triage-state.json` keep whichever side has the higher
+`last_cycle_id`. Then `git commit --no-edit`, `git push`, and rerun the merge
+block above once.
+
+If the PR still cannot be created or merged, **do not treat that as failure of
+the run**: the findings are already committed and pushed on the branch, and the
+state-discovery step above will find them next time. Report the API responses
+the block printed, and say in the run output that this branch is unmerged.
 
 Update state on every run, including silent ones and including runs where the
 monitor was unreachable. When it was unreachable, leave `last_cycle_id`

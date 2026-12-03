@@ -4,6 +4,58 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-03T18:43Z - cycle 1579
+
+**Changed:** ESTAT `healthy` -> `gateway_issue`, new occurrence of the
+chronic `list_dataflows` 60s call-deadline timeout. First seen at cycle 1578
+(2026-12-03T16:01:22Z), still present at cycle 1579 (2026-12-03T18:01:22Z,
+the newest cycle). All other 11 endpoints read `healthy`. `stale: false`,
+`gateway_up: true`. No contract assertion is `broken` or
+`capability_appeared`; `/api/contracts` `changes` only shows the ECB
+contract-only 503 episode from cycle 1575 finishing its recovery (already
+reported last run) and a cosmetic ILO `encoding:structure_xml`
+charset/version header-order flip (known cosmetic noise, verdict stays `ok`).
+
+### ESTAT: list_dataflows 60s timeout recurs, still open at latest cycle
+
+**Cycle saw:** at both cycle 1578 and 1579, ESTAT's only failing check is
+`gateway metadata: tool call list_dataflows timed out after 60.0s`. Gateway
+data and both direct checks (metadata, data) are not in `failing`; direct
+json stays `skipped` by design. This is the distinct call-deadline-timeout
+signature ("gateway metadata: tool call ... timed out"), not the empty-
+`Error:` bug reported last run (that one already recovered by cycle 1576
+and has not recurred).
+
+**Live recheck:** direct `GET
+.../eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest`
+(the bulk listing `list_dataflows` has to fetch and parse) answered `200` in
+31.7s for 38.5MB, just the download, before any gateway-side XML parsing.
+This is consistent with the provider being slow/large rather than down, and
+with every prior recheck of this pattern. Could not recheck the gateway's
+own `list_dataflows` tool call directly: `sdmx-mcp-gateway-production.up.
+railway.app` is not on this routine's network allowlist.
+
+**Classification:** `gateway_issue` -> ours, not ESTAT's. The 60s deadline in
+our own tool call is firing against a bulk listing that, on the evidence
+above, can take over 30s just to download before parsing, leaving little
+margin under variable provider latency.
+
+**History:** recurring chronic pattern, distinct from the empty-error bug.
+Prior occurrences: cycles 54-55, 1524-1525, 1536-1537, 1540-1542, 1568-1569.
+This occurrence (1578, still open at 1579) is new since the last one closed
+at 1569; two cycles (4h) so far, within the usual 1-3 cycle range for this
+pattern.
+
+**Recommended action:** unchanged from the standing open item: either raise
+the call deadline for `list_dataflows` on ESTAT specifically, or make the
+bulk listing fetch/parse faster (e.g. streaming parse instead of buffering
+the full 38MB response). Not a new bug to file; the existing one is already
+tracked.
+
+**Could not determine:** whether this occurrence resolves within the usual
+1-3 cycle window, since cycle 1579 is the newest cycle available at run time
+and the failure was still present when checked.
+
 ## 2026-12-03T12:45Z - cycle 1576
 
 **Changed:** two independent flaps between runs, both already resolved by

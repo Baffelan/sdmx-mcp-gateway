@@ -4,6 +4,94 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-03T12:45Z - cycle 1576
+
+**Changed:** two independent flaps between runs, both already resolved by
+the newest cycle. (1) ESTAT `healthy` -> `gateway_issue` -> `healthy` at
+cycle 1575, the chronic empty-`Error:` message bug. (2) ECB contract-only
+503 episode at cycle 1575 -> clean at cycle 1576, a flap visible only in
+`/api/contracts`, not in `/api/history` (the standing monitor bug already in
+`open_items`). All 12 endpoints read `healthy` at the newest cycle (1576),
+`stale: false`, `gateway_up: true`.
+
+### ESTAT: empty-error-message bug recurs, recovered by next cycle
+
+**Cycle saw:** at cycle 1575 (2026-12-03T10:01:22Z), ESTAT's single failing
+check was `gateway metadata: Error:` (empty message). Gateway data and both
+direct checks (metadata, data) were not listed as failing; direct json stays
+`skipped` by design (Eurostat returns 406 for SDMx-JSON). By cycle 1576
+(2026-12-03T12:01:22Z, the newest cycle), ESTAT shows `healthy` with
+`failing: []`, and `/api/status` confirms all checks `ok: true`.
+
+**Live recheck:** ESTAT's small single-flow metadata call
+(`/dataflow/ESTAT/nama_10_gdp/latest?references=none`) answered `200` in
+0.7s. The bulk listing (`/dataflow/ESTAT/all/latest?references=none`, what
+`list_dataflows` has to fetch) answered `200` in 41.5s for 38.5MB, the same
+"large, slow bulk listing" shape seen in every prior recheck of this
+endpoint, not an outage. Could not recheck the gateway's own metadata tool
+call directly: `sdmx-mcp-gateway-production.up.railway.app` is not on this
+routine's network allowlist.
+
+**Classification:** `gateway_issue` -> ours, not ESTAT's. The empty message
+matches the known bug in `tools/sdmx_tools.py`, where a bare `except
+Exception` returns `str(e)`, which is empty for some exception types.
+
+**History:** recurrence of the chronic empty-error pattern, last seen at
+cycle 1563 (12 cycles / 24h earlier) and cycle 1551 before that (also a
+12-cycle gap). This is now a near-24h-periodic recurrence rather than a
+random one; worth watching whether the interval holds. Distinct from the
+`list_dataflows` 60s-timeout pattern (different failing signature: "gateway
+metadata", not "gateway data", and this one ran a single cycle as usual).
+
+**Recommended action:** unchanged from prior runs: log `repr(e)` or
+`type(e).__name__` instead of bare `str(e)` in the ESTAT metadata exception
+handler so a future occurrence says something. Given the now-regular ~24h
+interval, worth prioritizing over "someday."
+
+**Could not determine:** what the underlying exception actually was, since
+the gateway only recorded an empty string; also whether this occurrence and
+the same-cycle ECB contract blip below share a common cause (e.g. a brief
+network hiccup on the monitor's own egress at cycle 1575) or are unrelated
+coincidences at the same cycle.
+
+### ECB: contract-only 503 episode, invisible in /api/history, recovered
+
+**Cycle saw:** `/api/contracts` `changes` (current cycle 1576 vs the
+immediately preceding cycle, 1575) shows ten ECB assertions moving `was:
+"503"` -> `now:` healthy values (`200`, `404`, or the normal content-type
+string), all `verdict: ok`: `auth:listing`, `constraint:availableconstraint`,
+`dialect:sdmx3`, `encoding:structure_xml`, `errors:missing_artefact`,
+`references:all`, `references:contentconstraint`, `references:descendants`,
+`references:parents`, `references:parentsandsiblings`. ECB's core-check
+status in `/api/history` reads `healthy` at both 1575 and 1576, with
+`failing: []` throughout, confirming this was a contract-level-only episode:
+exactly the standing monitor bug already in `open_items` ("`/api/history`
+computes status without contracts, so a contract-only degraded state never
+shows up in `/api/history`"), now observed in practice for ECB the way it
+previously was for ILO (cycle 1558).
+
+**Live recheck:** direct `GET
+.../dataflow/ECB/EXR/latest` answered `200` in 1.1s just now, consistent
+with the current matrix (all 12 ECB assertions read `ok` at cycle 1576).
+
+**Classification:** provider-side transient (`503` is a provider response,
+not a gateway code path), already resolved. Not a repeat of the longer ECB
+`provider_down` episode at cycle 1552 (that one also hit the direct path per
+`/api/history`; this one left `/api/history` clean throughout).
+
+**History:** first observed contract-only episode for ECB specifically;
+the same shape (contract-only, invisible in `/api/history`) was previously
+seen on ILO at cycle 1558-1561.
+
+**Recommended action:** none for ECB itself (resolved, single cycle). The
+underlying gap -- `/api/history` not reflecting contract-only degraded
+states -- is still worth fixing in the monitor so these episodes show up
+without relying on this routine's manual contracts-diff reading.
+
+**Could not determine:** how long the ECB 503s lasted within cycle 1575
+(single request snapshot vs sustained), or whether this correlates with the
+ESTAT flap above.
+
 ## 2026-12-03T06:43Z - cycle 1573
 
 **Changed:** ILO `gateway_issue` -> `healthy` (recovered; this closes out the

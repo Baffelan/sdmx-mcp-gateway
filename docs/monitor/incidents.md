@@ -4,6 +4,96 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-03T00:43Z - cycle 1570
+
+**Changed:** (1) ILO `healthy` -> `gateway_issue`, still showing that way as
+of this run's newest cycle (not yet resolved). (2) ESTAT `healthy` ->
+`gateway_issue` -> `healthy` (flap between runs, already resolved).
+
+### ILO: gateway data path failing, direct path clean
+
+**Cycle saw:** at cycle 1570 (2026-12-03T00:01:22Z, the newest cycle as of
+this run), ILO's single failing check is `gateway data: probe status: error;
+HTTP 403 from provider.` Gateway metadata and all three direct checks
+(metadata, data, json) read `ok: true` the same cycle, with direct data
+returning a real observation (`8.973`, period `2011`). All 12 contract
+assertions for ILO read `ok` or `ignored`; the only `changes` entry is the
+long-standing cosmetic `encoding:structure_xml` charset/version attribute
+flip, verdict still `ok`. History shows ILO healthy at cycles 1568 and 1569,
+so this is a fresh, single-cycle-old occurrence, not a continuation of the
+`degraded` episode already closed and reported at cycle 1565.
+
+**Live recheck:** `GET https://sdmx.ilo.org/rest/dataflow/ILO/all/latest`
+returned `200` just now, and `GET .../data/ILO,DF_GED_XLU1_SEX_HHT_CHL_RT/ITA.....?firstNObservations=1`
+also returned `200`. The provider answers directly right now, consistent
+with what this same cycle's direct checks already showed. All 11 other
+endpoints were healthy at cycle 1570 (`gateway_up: true`, `stale: false`),
+which rules out a network-wide problem on the monitor's or this routine's
+side.
+
+**Classification:** `gateway_issue` by the monitor's rule (gateway path
+failed, direct path did not), which nominally means ours. In practice this
+exact signature, `gateway data: probe status: error; HTTP 403 from
+provider.` on ILO with everything else clean, has recurred dozens of times
+across this log (most recently reflected in the ILO 403 pattern tracked in
+`open_items`) and every prior investigation has traced it to an intermittent
+provider-edge block (Cloudflare/WAF-shaped) on the gateway's specific
+outbound request pattern, not a defect in our code. Nothing in `config.py`'s
+ILO entry or `tools/sdmx_tools.py` changed recently that would explain a new
+code-side cause.
+
+**History:** this is a distinct shape from the `degraded` (direct-path-only)
+403 episode already closed at cycle 1565/1566. The previously tracked ILO
+403 open item was specifically "direct path only, gateway path unaffected";
+this occurrence is the mirror image (gateway path only, direct path
+unaffected). Both shapes belong to the same chronic provider-edge-block
+family seen repeatedly throughout this log, but logging them as distinct
+occurrences rather than merging them, since the standing guidance is to
+treat each fresh occurrence as news.
+
+**Recommended action:** no code action; continue watching whether this
+specific gateway-only shape starts recurring with its own frequency the way
+the direct-only shape already does. Could still fix the ESTAT-style empty
+error messages so any future gateway-side 403 carries more diagnostic detail
+than "HTTP 403 from provider," but that is unrelated to the fact of this
+403 itself.
+
+**Could not determine:** whether this occurrence has already cleared by the
+time this is read, since the monitor produces its next cycle on its own
+120-minute cadence and this run only has cycle 1570's data.
+
+### ESTAT: list_dataflows timeout flap, already resolved
+
+**Cycle saw:** at cycle 1568 (2026-12-02T20:01:22Z), ESTAT's single failing
+check was `gateway metadata: tool call list_dataflows timed out after
+60.0s`. Gateway data and both direct checks (metadata, data) passed the same
+cycle; direct json stays `skipped` by design (Eurostat returns 406 for
+SDMx-JSON). By cycle 1569 (2026-12-02T22:01:22Z) all checks read `ok: true`
+again, and the newest cycle (1570) shows ESTAT `healthy` with no broken or
+informational contract entries.
+
+**Live recheck:** not run separately; the monitor's own next two cycles
+(1569 and 1570, both already read by this run) already re-checked and passed
+cleanly, which is the same evidence a manual recheck would produce.
+
+**Classification:** `gateway_issue`, ours by the monitor's rule, but this is
+the documented 60-second call-deadline pattern firing under provider load,
+working as designed, not a code defect. Distinct from the separate chronic
+empty-`Error:` message bug on ESTAT (last seen cycle 1563, not seen again
+here).
+
+**History:** this is the fifth tracked occurrence of this exact timeout
+signature (prior: cycles 54-55, 1524-1525, 1536-1537, 1540-1542), and like
+all four before it, it cleared within a single cycle rather than running
+three or more. The standing open item says to escalate if a fifth occurrence
+runs three-plus cycles; this one did not, so no escalation.
+
+**Recommended action:** no action; continue tracking occurrence count and
+duration against the existing escalation threshold.
+
+**Could not determine:** nothing outstanding; both the failure and recovery
+are fully captured in the history series.
+
 ## 2026-12-02T18:43Z - cycle 1567
 
 **Changed:** ILO `healthy` -> `degraded` -> `healthy` (flap between runs,

@@ -4,6 +4,69 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-04T12:44Z - cycle 1588
+
+**Changed:** ECB `provider_down` (cycle 1585, already reported) ->
+`degraded` (1586) -> `gateway_issue` (1587) -> `healthy` (1588); ESTAT
+`healthy` -> `gateway_issue` (1587, chronic empty-error bug) -> `healthy`
+(1588). All other 10 endpoints read `healthy` throughout 1585-1588.
+`stale: false`, `gateway_up: true`, `drift: []`, no contract changes at
+cycle 1588.
+
+### ECB: tail of the cycle-1585 `provider_down` episode, now resolved
+
+**Cycle saw:** cycle 1586 `degraded` (`direct json: HTTP 503`), cycle 1587
+`gateway_issue` (`gateway metadata: Error: Server error '503 Service
+Temporarily Unavailable'` on `GET /service/dataflow/ECB/all/latest`), cycle
+1588 `healthy`. This is the same episode reported last run at cycle 1585,
+not a new occurrence; it simply took two more cycles (about 4 more hours)
+to fully clear than was visible when the last run looked.
+**Live recheck (now, 2026-12-04T12:44Z):** `GET
+https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest` returned
+`503` once and `200` twice on immediate retries seconds apart. ABS, ILO
+and BIS all answered `200` directly in the same window, ruling out a
+network problem on this routine's side. ECB is still intermittently
+flaky right now even though the cycle 1588 check happened to land on a
+good moment.
+**Classification:** provider-side intermittent 503s (`provider_down` /
+`degraded` / `gateway_issue` were all observed across this one episode,
+depending on which path's probe happened to land during an outage window)
+- nothing to fix in gateway code.
+**History:** continuation of the cycle 1552 / 1585-style episode, not a
+third distinct occurrence; the previous run's "escalate if this recurs
+within days" note does not apply here since this is the same event.
+**Recommended action:** none; already recovered, though note it may still
+blip again before fully settling given the live recheck above.
+**Could not determine:** whether this is a capacity ceiling on the ECB
+side or a transient deploy; the intermittent pattern (503 then 200 within
+seconds) suggests load-balancer-level flakiness rather than a full outage.
+
+### ESTAT: chronic empty-error bug recurred at cycle 1587, on schedule
+
+**Cycle saw:** cycle 1587 `gateway_issue` (`gateway metadata: Error: `,
+empty message after the prefix), direct path unaffected; recovered by
+cycle 1588.
+**Live recheck (now):** `GET
+https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest`
+answers `200` directly, consistent with "ours" (`gateway_issue`). The
+gateway-side empty message itself can't be reproduced outside a cycle
+without calling the gateway's tool path.
+**Classification:** `gateway_issue` (ours) - the known bug in
+`tools/sdmx_tools.py`, a bare `except Exception` that logs/returns
+`str(e)`, which is empty for some exception types.
+**History:** 4th occurrence of this exact bug (cycles 1551, 1563, 1575,
+1587), landing almost exactly on the ~12-cycle interval predicted in the
+last two runs' open items. This is now a well-established periodic
+pattern with a known cause and a known fix, not a one-off.
+**Recommended action:** the fix suggested since cycle 1551 - log
+`repr(e)` or `type(e).__name__` instead of `str(e)` in
+`tools/sdmx_tools.py` - is still open. With four confirmed occurrences on
+a predictable interval, this is worth prioritizing over continuing to just
+log it here.
+**Could not determine:** what triggers the specific exception on this
+~12-cycle cadence (a periodic upstream maintenance window, a timeout
+boundary, or something in the monitor's own check cadence).
+
 ## 2026-12-04T06:43Z - cycle 1585
 
 **Changed:** ECB `healthy` -> `provider_down` (new this cycle); ILO `healthy`

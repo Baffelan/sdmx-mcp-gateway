@@ -6,7 +6,7 @@ allowing LLMs to efficiently explore data without overwhelming context windows.
 
 Updated to support multi-user deployments:
 - All functions now accept a `client` parameter
-- No global state - client is provided per-request from session
+- No global state - client is provided per-request by the caller
 """
 
 from __future__ import annotations
@@ -21,7 +21,8 @@ from urllib.parse import quote, urlencode
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from sdmx_progressive_client import DATAFLOW_CACHE_TTL_S, SDMXProgressiveClient
+from sdmx_progressive_client import SDMXProgressiveClient
+from ttl_cache import CACHE_TTL_S
 from utils import (
     SDMX_NAMESPACES,
     filter_dataflows_by_keywords,
@@ -31,7 +32,7 @@ from utils import (
 )
 
 if TYPE_CHECKING:
-    from mcp.server.fastmcp import Context
+    from mcp.server.mcpserver import Context
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ def _dataflow_cache_status_note(client: SDMXProgressiveClient) -> str:
     age_s = getattr(client, "last_dataflow_cache_age_s", None)
     if age_s is None:
         return "Served from cache."
-    return f"Served from cache (age: {int(age_s)}s, TTL {DATAFLOW_CACHE_TTL_S:.0f}s)."
+    return f"Served from cache (age: {int(age_s)}s, TTL {CACHE_TTL_S:.0f}s)."
 
 
 def structure_url(
@@ -85,7 +86,7 @@ async def list_dataflows(
     agency_id: str | None = None,
     limit: int = 10,
     offset: int = 0,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
     fresh: bool = False,
 ) -> dict[str, Any]:
     """
@@ -95,7 +96,7 @@ async def list_dataflows(
     Use this to identify dataflows of interest before drilling down.
 
     Args:
-        client: SDMX client instance (from session)
+        client: SDMX client instance (from the gateway pool)
         keywords: Optional list of keywords to filter dataflows
         agency_id: The agency to query (uses client default if not specified)
         limit: Number of results to return (default: 10)
@@ -225,7 +226,7 @@ async def get_dataflow_structure(
     client: SDMXProgressiveClient,
     dataflow_id: str,
     agency_id: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Step 2: Get the structure of a specific dataflow.
@@ -234,7 +235,7 @@ async def get_dataflow_structure(
     This is much smaller than getting full structure details.
 
     Args:
-        client: SDMX client instance (from session)
+        client: SDMX client instance (from the gateway pool)
         dataflow_id: The dataflow ID to get structure for
         agency_id: The agency that owns the dataflow
         ctx: MCP context for progress reporting
@@ -350,7 +351,7 @@ async def get_dimension_codes(
     agency_id: str | None = None,
     limit: int = 50,
     offset: int = 0,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Step 3: Get codes for a specific dimension.
@@ -358,7 +359,7 @@ async def get_dimension_codes(
     Returns paginated codes for one dimension at a time.
 
     Args:
-        client: SDMX client instance (from session)
+        client: SDMX client instance (from the gateway pool)
         dataflow_id: The dataflow containing the dimension
         dimension_id: The dimension to get codes for
         agency_id: The agency that owns the dataflow
@@ -421,7 +422,7 @@ async def get_data_availability(
     dataflow_id: str,
     filters: dict[str, str] | None = None,
     agency_id: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Step 4: Check data availability before querying.
@@ -430,7 +431,7 @@ async def get_data_availability(
     Much faster than actually fetching data, and helps refine queries.
 
     Args:
-        client: SDMX client instance (from session)
+        client: SDMX client instance (from the gateway pool)
         dataflow_id: The dataflow to check
         filters: Dictionary of dimension_id -> code to filter by
         agency_id: The agency that owns the dataflow
@@ -747,7 +748,7 @@ async def validate_query(
     start_period: str | None = None,
     end_period: str | None = None,
     agency_id: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Validate SDMX query parameters before building URL.
@@ -756,7 +757,7 @@ async def validate_query(
     Returns detailed validation results and suggestions.
 
     Args:
-        client: SDMX client instance (from session)
+        client: SDMX client instance (from the gateway pool)
         dataflow_id: The dataflow to query
         key: SDMX key string (dimension values separated by dots)
         filters: Dictionary of dimension_id -> code (alternative to key)
@@ -917,7 +918,7 @@ async def build_data_url(
     agency_id: str | None = None,
     output_format: str = "csv",
     include_headers: bool = True,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Build a complete SDMX data URL for fetching actual data.
@@ -926,7 +927,7 @@ async def build_data_url(
     The URL can be used directly to fetch data via HTTP.
 
     Args:
-        client: SDMX client instance (from session)
+        client: SDMX client instance (from the gateway pool)
         dataflow_id: The dataflow to query
         key: SDMX key string (dimension values separated by dots)
         filters: Dictionary of dimension_id -> code (alternative to key)
@@ -1051,13 +1052,13 @@ async def build_data_url(
 
 async def get_discovery_guide(
     client: SDMXProgressiveClient,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Get a guide on how to use the progressive discovery workflow.
 
     Args:
-        client: SDMX client instance (from session)
+        client: SDMX client instance (from the gateway pool)
         ctx: MCP context
 
     Returns:
@@ -1139,7 +1140,7 @@ async def build_sdmx_key(
     dataflow_id: str,
     filters: dict[str, str],
     agency_id: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Build an SDMX key string from dimension filters.
@@ -1148,7 +1149,7 @@ async def build_sdmx_key(
     Format: value1.value2.value3 (one value per dimension in order)
 
     Args:
-        client: SDMX client instance (from session)
+        client: SDMX client instance (from the gateway pool)
         dataflow_id: The dataflow to build key for
         filters: Dictionary of dimension_id -> code
         agency_id: The agency that owns the dataflow

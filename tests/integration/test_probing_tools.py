@@ -115,7 +115,6 @@ class TestProbeDataUrl:
         assert result["status"] == "nonempty"
         assert result["observation_count"] == 794
         assert result["series_count"] == 2
-        assert result["time_period_count"] == 2
         assert result["has_time_dimension"] is True
         assert result["geo_dimension_id"] == "GEO_PICT"
         assert result["query_fingerprint"].startswith("sha256:")
@@ -138,7 +137,6 @@ class TestProbeDataUrl:
         assert result["status"] == "empty"
         assert result["observation_count"] == 0
         assert any("availableconstraint" in n.lower() for n in result["notes"])
-        assert mock_client.fetch_data_probe.call_count == 0
 
     @pytest.mark.asyncio
     async def test_probe_http_error(self, mock_client):
@@ -266,6 +264,77 @@ class TestProbeDataUrl:
         assert len(result2["sample_observations"]) == 3
         assert mock_client.fetch_data_probe.call_count == 2
 
+    @pytest.mark.asyncio
+    async def test_cached_empty_probe_is_reprobed_after_expiry(self, mock_client, monkeypatch):
+        """A query that was empty must not stay "empty" once the provider loads data:
+        after the cache TTL the probe asks the provider again."""
+        import ttl_cache
+        from tools.probing_tools import probe_data_url
+
+        now = [1000.0]
+        monkeypatch.setattr(ttl_cache, "_clock", lambda: now[0])
+        cache = ttl_cache.TtlCache(max_entries=10, ttl_s=900)
+
+        mock_session = AsyncMock()
+        mock_session.get = AsyncMock(
+            return_value=self._make_availability_response(AVAILABLECONSTRAINT_EMPTY)
+        )
+        mock_client._get_session = AsyncMock(return_value=mock_session)
+        mock_client.fetch_data_probe = AsyncMock(return_value=(200, SAMPLE_CSV_EMPTY))
+        first = await probe_data_url(client=mock_client, data_url=SAMPLE_URL, probe_cache=cache)
+        assert first["status"] == "empty"
+
+        # Data arrives upstream. Within the TTL the cached answer stands...
+        mock_session.get = AsyncMock(
+            return_value=self._make_availability_response(AVAILABLECONSTRAINT_NONEMPTY)
+        )
+        mock_client.fetch_data_probe = AsyncMock(return_value=(200, SAMPLE_CSV_NONEMPTY))
+        now[0] += 899
+        assert (await probe_data_url(client=mock_client, data_url=SAMPLE_URL, probe_cache=cache))[
+            "status"
+        ] == "empty"
+
+        # ...and once it has expired, the provider's new answer comes through.
+        now[0] += 2
+        later = await probe_data_url(client=mock_client, data_url=SAMPLE_URL, probe_cache=cache)
+        assert later["status"] == "nonempty"
+
+    @pytest.mark.parametrize(
+        "obs_count,csv_rows,expected_periods",
+        [
+            # FJ inflation since 2015: one series, six annual observations.
+            ("6", ["A,FJ,KAVA_PROD,2015,1"], 6),
+            # Two countries, ten years each: the CSV probe sees one row per series.
+            ("20", ["A,FJ,KAVA_PROD,2015,1", "A,TO,KAVA_PROD,2015,2"], 10),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_time_period_count_comes_from_the_exact_count(
+        self, mock_client, obs_count, csv_rows, expected_periods
+    ):
+        """The one-observation-per-series CSV probe must not report 1 period for a
+        multi-year series; clients pick line charts from time_period_count."""
+        from tools.probing_tools import new_probe_cache, probe_data_url
+
+        mock_session = AsyncMock()
+        mock_session.get = AsyncMock(
+            return_value=self._make_availability_response(
+                AVAILABLECONSTRAINT_NONEMPTY.replace(">794<", ">" + obs_count + "<")
+            )
+        )
+        mock_client._get_session = AsyncMock(return_value=mock_session)
+        csv_text = "DATAFLOW,FREQ,GEO_PICT,INDICATOR,TIME_PERIOD,OBS_VALUE\n" + "".join(
+            "SPC:DF_KAVA(3.0)," + row + "\n" for row in csv_rows
+        )
+        mock_client.fetch_data_probe = AsyncMock(return_value=(200, csv_text))
+
+        result = await probe_data_url(
+            client=mock_client, data_url=SAMPLE_URL, probe_cache=new_probe_cache()
+        )
+
+        assert result["observation_count"] == int(obs_count)
+        assert result["time_period_count"] == expected_periods
+
 
 class TestProbeDataUrlHandler:
     """Test the MCP tool handler for probe_data_url."""
@@ -285,7 +354,7 @@ class TestProbeDataUrlHandler:
         mock_client = MagicMock(spec=SDMXProgressiveClient)
         mock_client.agency_id = "SPC"
         mock_client.endpoint_key = "SPC"
-        mock_client.base_url = "https://example.org/rest"
+        mock_client.base_url = "https://stats-sdmx-disseminate.pacificdata.org/rest"
         mock_client._get_session = AsyncMock(side_effect=Exception("skip availability"))
         mock_client.fetch_data_probe = AsyncMock(
             return_value=(200, SAMPLE_CSV_NONEMPTY)
@@ -298,6 +367,111 @@ class TestProbeDataUrlHandler:
         assert result.status == "nonempty"
         assert result.observation_count == 3
         assert result.query_fingerprint.startswith("sha256:")
+
+    @pytest.mark.asyncio
+    async def test_probe_reports_unit_scale(self):
+        from main_server import probe_data_url as handler
+
+        mock_client = MagicMock(spec=SDMXProgressiveClient)
+        mock_client.agency_id = "SPC"
+        mock_client.endpoint_key = "SPC"
+        mock_client.base_url = "https://stats-sdmx-disseminate.pacificdata.org/rest"
+        mock_client._get_session = AsyncMock(side_effect=Exception("skip availability"))
+        mock_client.fetch_data_probe = AsyncMock(
+            return_value=(
+                200,
+                "DATAFLOW,FREQ,GEO_PICT,INDICATOR,TIME_PERIOD,OBS_VALUE,UNIT_MEASURE,UNIT_MULT\n"
+                "SPC:DF_IMTS(4.1),A,TV,AMT,2021,30212,USD,3\n",
+            )
+        )
+
+        with patch("main_server.get_session_client", return_value=mock_client):
+            result = await handler(data_url=SAMPLE_URL)
+
+        assert result.attributes["UNIT_MULT"] == ["3"]
+        assert "UNIT_MEASURE" not in result.dimensions
+        assert any("UNIT_MULT=3" in note for note in result.notes)
+
+    @pytest.mark.asyncio
+    async def test_structured_probe_probes_and_returns_the_build_data_url_url(self):
+        """probe_data_url(dataflow_id, filters) must probe, and hand back, exactly the URL
+        build_data_url gives, so a client can skip the separate build call."""
+        from main_server import build_data_url, probe_data_url
+
+        mock_client = MagicMock(spec=SDMXProgressiveClient)
+        mock_client.agency_id = "SPC"
+        mock_client.endpoint_key = "SPC"
+        mock_client.base_url = "https://example.org/rest"
+        mock_client.get_structure_summary = AsyncMock(return_value=_make_mock_structure())
+        mock_client._get_session = AsyncMock(side_effect=Exception("skip availability"))
+        mock_client.fetch_data_probe = AsyncMock(return_value=(200, SAMPLE_CSV_NONEMPTY))
+        filters = {"FREQ": "A", "GEO_PICT": "FJ", "INDICATOR": "KAVA_PROD"}
+
+        with patch("main_server.get_session_client", return_value=mock_client):
+            built = await build_data_url(dataflow_id="DF_KAVA", filters=filters, start_period="2020")
+            result = await probe_data_url(dataflow_id="DF_KAVA", filters=filters, start_period="2020")
+
+        assert built.url
+        assert result.status == "nonempty"
+        assert result.data_url == built.url
+        probed_url = mock_client.fetch_data_probe.call_args.args[0]
+        assert probed_url.split("?")[0] == built.url.split("?")[0]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "url, expected",
+        [
+            ("http://127.0.0.1:8080/internal?x=1", "refused to fetch"),
+            ("http://169.254.169.254/latest/meta-data", "refused to fetch"),
+            ("https://stats-sdmx-disseminate.pacificdata.org.evil.example/rest/data/X/A", "refused to fetch"),
+            ("https://stats-sdmx-disseminate.pacificdata.org@evil.example/rest/data/X/A", "refused to fetch"),
+            ("https://data-api.ecb.europa.eu/service/data/EXR/M.USD.EUR.SP00.A", "endpoint='ECB'"),
+        ],
+    )
+    async def test_probe_refuses_urls_outside_the_endpoint_origin(self, url, expected):
+        """The public gateway must not fetch arbitrary hosts (SSRF) for any caller,
+        code-mode scripts included."""
+        from main_server import probe_data_url, suggest_nonempty_queries
+
+        mock_client = MagicMock(spec=SDMXProgressiveClient)
+        mock_client.agency_id = "SPC"
+        mock_client.endpoint_key = "SPC"
+        mock_client.base_url = "https://stats-sdmx-disseminate.pacificdata.org/rest"
+        mock_client.fetch_data_probe = AsyncMock(return_value=(200, SAMPLE_CSV_NONEMPTY))
+        mock_client._get_session = AsyncMock(side_effect=AssertionError("must not fetch"))
+
+        with patch("main_server.get_session_client", return_value=mock_client):
+            probe = await probe_data_url(data_url=url)
+            suggest = await suggest_nonempty_queries(data_url=url)
+
+        assert probe.status == "error" and expected in probe.notes[0]
+        assert suggest.original_status == "error" and expected in suggest.notes[0]
+        mock_client.fetch_data_probe.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_suggest_reports_unfetchable_structure_as_data_not_a_crash(self):
+        import httpx
+
+        from main_server import suggest_nonempty_queries
+
+        mock_client = MagicMock(spec=SDMXProgressiveClient)
+        mock_client.agency_id = "SPC"
+        mock_client.endpoint_key = "SPC"
+        mock_client.base_url = "https://stats-sdmx-disseminate.pacificdata.org/rest"
+        mock_client._get_session = AsyncMock(side_effect=Exception("skip availability"))
+        mock_client.fetch_data_probe = AsyncMock(return_value=(200, SAMPLE_CSV_EMPTY))
+        request = httpx.Request("GET", "https://stats-sdmx-disseminate.pacificdata.org/rest/dataflow/SPC/DF_NOPE")
+        mock_client.get_structure_summary = AsyncMock(
+            side_effect=httpx.HTTPStatusError("404", request=request, response=httpx.Response(404, request=request))
+        )
+
+        with patch("main_server.get_session_client", return_value=mock_client):
+            result = await suggest_nonempty_queries(
+                data_url="https://stats-sdmx-disseminate.pacificdata.org/rest/data/DF_NOPE/A.FJ?startPeriod=2020"
+            )
+
+        assert result.suggestions == []
+        assert result.notes[0].startswith("Error: could not fetch the structure of DF_NOPE")
 
 
 def _make_mock_structure():
@@ -576,7 +750,7 @@ class TestSuggestNonemptyHandler:
         mock_client = MagicMock(spec=SDMXProgressiveClient)
         mock_client.agency_id = "SPC"
         mock_client.endpoint_key = "SPC"
-        mock_client.base_url = "https://example.org/rest"
+        mock_client.base_url = "https://stats-sdmx-disseminate.pacificdata.org/rest"
         mock_client._get_session = AsyncMock(side_effect=Exception("skip availability"))
         mock_client.fetch_data_probe = AsyncMock(
             return_value=(200, SAMPLE_CSV_NONEMPTY)

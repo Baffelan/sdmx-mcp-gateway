@@ -10,21 +10,20 @@ This client provides a layered approach to SDMX metadata discovery:
 import asyncio
 import logging
 import os
-import time
 import xml.etree.ElementTree as ET
-from collections import OrderedDict
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
 import httpx
-from mcp.server.fastmcp import Context
+from mcp.server.mcpserver import Context
 
 from config import SDMX_AGENCY_ID, SDMX_BASE_URL, SDMX_ENDPOINTS
 from models.sdmx_types import (
     AttributeInfo,
     MaintainableRef,
 )
+from ttl_cache import TtlCache
 from utils import SDMX_NAMESPACES
 
 logger = logging.getLogger(__name__)
@@ -36,19 +35,18 @@ logger = logging.getLogger(__name__)
 #
 # SDMX 2.1 has no server-side pagination, so a full dataflow listing can be
 # tens of megabytes and take tens of seconds (ESTAT: ~37 MB, 46-50s in
-# production). This cache is module-level -- shared by every session's
-# client, not owned by any one instance -- because each MCP session builds
-# its own SDMXProgressiveClient, so a per-instance cache would never help a
-# second session or a dashboard making its own independent calls.
+# production). This cache is module-level -- shared by every client, not
+# owned by any one instance -- so it also helps clients built outside the
+# gateway's process-wide pool (direct-call paths, dashboards making their
+# own independent calls).
 
 DATAFLOW_CACHE_MAX_ENTRIES = 32
-DATAFLOW_CACHE_TTL_S = float(os.getenv("DATAFLOW_CACHE_TTL_S", "900"))
 
 _DataflowCacheKey = tuple[str, str, str, str, str, str]
 
-# key -> (fetched_at monotonic timestamp, parsed dataflow list)
-_dataflow_cache: "OrderedDict[_DataflowCacheKey, tuple[float, list[dict[str, Any]]]]" = (
-    OrderedDict()
+# key -> parsed dataflow list; expires after SDMX_CACHE_TTL_S (see ttl_cache).
+_dataflow_cache: TtlCache[_DataflowCacheKey, list[dict[str, Any]]] = TtlCache(
+    max_entries=DATAFLOW_CACHE_MAX_ENTRIES
 )
 # key -> lock guarding that key's fetch, so concurrent callers for the same
 # key don't all hit the provider at once. Created lazily; removed only by
@@ -71,29 +69,6 @@ def _dataflow_cache_key(
     base_url: str, agency: str, resource_id: str, version: str, references: str, detail: str
 ) -> _DataflowCacheKey:
     return (base_url, agency, resource_id, version, references, detail)
-
-
-def _dataflow_cache_lookup(
-    key: _DataflowCacheKey,
-) -> tuple[float, list[dict[str, Any]]] | None:
-    """Return (age_s, dataflows) for a live cache entry, or None on a miss
-    or an expired entry."""
-    entry = _dataflow_cache.get(key)
-    if entry is None:
-        return None
-    fetched_at, dataflows = entry
-    age_s = time.monotonic() - fetched_at
-    if age_s >= DATAFLOW_CACHE_TTL_S:
-        return None
-    return age_s, dataflows
-
-
-def _dataflow_cache_store(key: _DataflowCacheKey, dataflows: list[dict[str, Any]]) -> None:
-    is_new_key = key not in _dataflow_cache
-    _dataflow_cache[key] = (time.monotonic(), dataflows)
-    if is_new_key:
-        while len(_dataflow_cache) > DATAFLOW_CACHE_MAX_ENTRIES:
-            _dataflow_cache.popitem(last=False)  # evict oldest
 
 
 def _dataflow_cache_lock(key: _DataflowCacheKey) -> asyncio.Lock:
@@ -196,8 +171,8 @@ class SDMXProgressiveClient:
     base_url: str
     agency_id: str
     session: httpx.AsyncClient | None
-    _cache: dict[str, Any]
-    version_cache: dict[tuple[str, str], str]
+    _cache: TtlCache[str, Any]
+    version_cache: TtlCache[tuple[str, str], str]
     last_dataflow_cache_hit: bool
     last_dataflow_cache_age_s: float | None
 
@@ -210,25 +185,26 @@ class SDMXProgressiveClient:
         # When kwargs are None, fall back to the startup-time module globals.
         # These are immutable after import (config.set_endpoint was removed),
         # so every bare construction in this process shares the same value
-        # with no cross-session contamination risk. The session pool always
+        # with no cross-caller contamination risk. The client pool always
         # passes explicit kwargs anyway; the defaults are a convenience for
         # direct-call tests.
         self.base_url = (base_url or SDMX_BASE_URL).rstrip("/")
         self.agency_id = agency_id or SDMX_AGENCY_ID
         self.endpoint_key = endpoint_key
         self.session = None
-        # Per-instance caches. Under the session-pool model each (session,
-        # endpoint) owns one client, and async tool handlers don't yield
+        # Per-instance caches, expiring like every provider-answer cache
+        # (ttl_cache.CACHE_TTL_S). The process-wide pool holds one client
+        # per endpoint, and async tool handlers don't yield
         # between cache-miss and cache-write for the same key, so the
         # read-then-write pattern is effectively single-flight per client.
         # If future code introduces a genuine compute-then-cache pattern
         # across an await boundary, or if a client instance is ever shared
-        # across threads, add an instance-level Lock guarding these dicts.
+        # across threads, add an instance-level Lock guarding these caches.
         # (Audit L2.)
-        self._cache = {}
-        # Cache for dataflow versions to avoid repeated lookups
-        # Format: {(agency_id, dataflow_id): version}
-        self.version_cache = {}
+        # Dataflow overviews and DSD summaries, keyed by a descriptive string.
+        self._cache: TtlCache[str, Any] = TtlCache(max_entries=512)
+        # Resolved "latest" versions: {(agency_id, dataflow_id): version}
+        self.version_cache: TtlCache[tuple[str, str], str] = TtlCache(max_entries=512)
         # Cache status of the most recent discover_dataflows() call on this
         # client, so tools.sdmx_tools.list_dataflows can report it. The
         # cache backing this is module-level (see above), not per-instance.
@@ -339,7 +315,7 @@ class SDMXProgressiveClient:
         dataflow_id: str,
         agency_id: str | None = None,
         version: str = "latest",
-        ctx: Context[Any, Any, Any] | None = None,
+        ctx: Context[Any, Any] | None = None,
     ) -> str:
         """
         Resolve a version string to actual version number.
@@ -365,10 +341,11 @@ class SDMXProgressiveClient:
         cache_key = (agency_id, dataflow_id)
 
         # Check cache first
-        if cache_key in self.version_cache:
+        cached_version = self.version_cache.get(cache_key)
+        if cached_version is not None:
             if ctx:
-                await ctx.info(f"Using cached version for {dataflow_id}: {self.version_cache[cache_key]}")
-            return self.version_cache[cache_key]
+                await ctx.info(f"Using cached version for {dataflow_id}: {cached_version}")
+            return cached_version
 
         # Fetch the actual version
         if ctx:
@@ -396,7 +373,7 @@ class SDMXProgressiveClient:
                 raise ValueError("Could not extract version from dataflow response")
 
             # Cache the result
-            self.version_cache[cache_key] = actual_version
+            self.version_cache.put(cache_key, actual_version)
 
             if ctx:
                 await ctx.info(f"Resolved 'latest' to version {actual_version}")
@@ -413,7 +390,7 @@ class SDMXProgressiveClient:
         dataflow_id: str,
         agency_id: str | None = None,
         version: str = "latest",
-        ctx: Context[Any, Any, Any] | None = None,
+        ctx: Context[Any, Any] | None = None,
     ) -> DataflowOverview:
         """
         Get lightweight dataflow overview without references.
@@ -450,13 +427,14 @@ class SDMXProgressiveClient:
         dataflow_id: str,
         agency: str,
         version: str,
-        ctx: Context[Any, Any, Any] | None,
+        ctx: Context[Any, Any] | None,
     ) -> DataflowOverview:
         """Single-attempt fetch + parse for a dataflow overview."""
         cache_key = f"df_overview_{agency}_{dataflow_id}_{version}"
 
-        if cache_key in self._cache:
-            return self._cache[cache_key]
+        cached_overview = self._cache.get(cache_key)
+        if cached_overview is not None:
+            return cached_overview
 
         url = f"{self.base_url}/dataflow/{agency}/{dataflow_id}/{version}?references=none"
 
@@ -501,7 +479,7 @@ class SDMXProgressiveClient:
                     dsd_ref=dsd_ref,
                 )
 
-                self._cache[cache_key] = overview
+                self._cache.put(cache_key, overview)
                 return overview
 
             raise ValueError(f"No dataflow element found for {dataflow_id}")
@@ -517,7 +495,7 @@ class SDMXProgressiveClient:
         dataflow_id: str,
         agency_id: str | None = None,
         version: str = "latest",
-        ctx: Context[Any, Any, Any] | None = None,
+        ctx: Context[Any, Any] | None = None,
     ) -> DataStructureSummary:
         """
         Get data structure summary with dimensions and their order.
@@ -533,8 +511,9 @@ class SDMXProgressiveClient:
 
         cache_key = f"dsd_summary_{overview.dsd_ref['agency']}_{overview.dsd_ref['id']}_{overview.dsd_ref['version']}"
 
-        if cache_key in self._cache:
-            return self._cache[cache_key]
+        cached_summary = self._cache.get(cache_key)
+        if cached_summary is not None:
+            return cached_summary
 
         # Fetch DSD with codelist references
         # Use references=children to get codelists referenced by the DSD
@@ -678,7 +657,7 @@ class SDMXProgressiveClient:
                 primary_measure=primary_measure,
             )
 
-            self._cache[cache_key] = summary
+            self._cache.put(cache_key, summary)
             return summary
 
         except Exception as e:
@@ -693,7 +672,7 @@ class SDMXProgressiveClient:
         version: str = "latest",
         search_term: str | None = None,
         limit: int = 50,
-        ctx: Context[Any, Any, Any] | None = None,
+        ctx: Context[Any, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Get codes for a specific dimension.
@@ -788,7 +767,7 @@ class SDMXProgressiveClient:
         version: str = "latest",
         references: str = "none",
         detail: str = "full",
-        ctx: Context[Any, Any, Any] | None = None,
+        ctx: Context[Any, Any] | None = None,
         fresh: bool = False,
     ) -> list[dict[str, Any]]:
         """
@@ -811,7 +790,7 @@ class SDMXProgressiveClient:
         key = _dataflow_cache_key(self.base_url, agency, resource_id, version, references, detail)
 
         if not fresh:
-            hit = _dataflow_cache_lookup(key)
+            hit = _dataflow_cache.get_with_age(key)
             if hit is not None:
                 age_s, dataflows = hit
                 self.last_dataflow_cache_hit = True
@@ -826,7 +805,7 @@ class SDMXProgressiveClient:
             # re-fetches, but still serializes on the lock so it can't
             # interleave with another writer for the same key.
             if not fresh:
-                hit = _dataflow_cache_lookup(key)
+                hit = _dataflow_cache.get_with_age(key)
                 if hit is not None:
                     age_s, dataflows = hit
                     self.last_dataflow_cache_hit = True
@@ -919,7 +898,7 @@ class SDMXProgressiveClient:
                     await ctx.info(f"Successfully discovered {len(dataflows)} dataflows")
                     await ctx.report_progress(100, 100)
 
-                _dataflow_cache_store(key, dataflows)
+                _dataflow_cache.put(key, dataflows)
                 self.last_dataflow_cache_hit = False
                 self.last_dataflow_cache_age_s = None
                 return dataflows
@@ -945,7 +924,7 @@ class SDMXProgressiveClient:
         agency_id: str | None = None,
         version: str = "latest",
         search_term: str | None = None,
-        ctx: Context[Any, Any, Any] | None = None,
+        ctx: Context[Any, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Browse codes in a specific codelist using the SDMX codelist endpoint.
@@ -1088,7 +1067,7 @@ class SDMXProgressiveClient:
         dataflow_id: str,
         agency_id: str | None = None,
         version: str = "latest",
-        ctx: Context[Any, Any, Any] | None = None,
+        ctx: Context[Any, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Get data availability from ContentConstraint, preferring Actual over Allowed.
@@ -1232,7 +1211,7 @@ class SDMXProgressiveClient:
         agency_id: str | None = None,
         version: str = "latest",
         direction: str = "both",
-        ctx: Context[Any, Any, Any] | None = None,
+        ctx: Context[Any, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Fetch parent and/or child structure references for an SDMX artifact.

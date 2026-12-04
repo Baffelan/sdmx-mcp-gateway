@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
-from mcp.server.fastmcp import Context
+from mcp.server.mcpserver import Context
 
 from utils import SDMX_NAMESPACES
 
@@ -88,7 +88,7 @@ async def validate_single_code(
     codelist_id: str,
     code_id: str,
     version: str = "latest",
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> CodeValidationResult:
     """
     Validate that a single code exists in a codelist.
@@ -217,7 +217,7 @@ async def _validate_code_via_full_codelist(
     codelist_id: str,
     code_id: str,
     version: str,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> CodeValidationResult:
     """
     Fallback validation by fetching the full codelist.
@@ -286,7 +286,7 @@ async def get_concept_scheme(
     scheme_id: str = "all",
     version: str = "latest",
     search_term: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Retrieve a concept scheme to understand semantic definitions.
@@ -443,7 +443,7 @@ async def get_content_constraints(
     dataflow_id: str,
     constraint_type: str = "both",
     version: str = "latest",
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Get content constraints for a dataflow.
@@ -631,7 +631,7 @@ async def get_structure_references(
     structure_id: str,
     direction: str = "both",
     version: str = "latest",
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Find structures that reference or are referenced by a given structure.
@@ -783,7 +783,7 @@ async def browse_category_scheme(
     scheme_id: str = "all",
     version: str = "latest",
     include_dataflows: bool = False,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Browse category schemes to discover dataflows by topic.
@@ -959,7 +959,7 @@ async def check_data_updates(
     since: str,
     key: str = "all",
     _version: str = "latest",
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Check if data has been updated since a specific timestamp.
@@ -1063,7 +1063,7 @@ async def validate_codes_batch(
     codelist_id: str,
     codes: list[str],
     version: str = "latest",
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Validate multiple codes against a codelist in one operation.

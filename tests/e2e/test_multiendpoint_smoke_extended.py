@@ -35,8 +35,7 @@ import httpx
 import pytest
 import pytest_asyncio
 
-from app_context import AppContext
-from session_manager import SessionManager
+from app_context import AppContext, GatewayState
 
 
 # ---------------------------------------------------------------------------
@@ -79,13 +78,12 @@ _NET_EXCEPTIONS = (
 class _FakeCtx:
     """Same minimal stand-in used by the baseline smoke file."""
 
-    def __init__(self, app_ctx: AppContext, session_id: str = "default") -> None:
+    def __init__(self, app_ctx: AppContext) -> None:
         class RC:
             pass
 
         rc = RC()
         rc.lifespan_context = app_ctx
-        rc.session_id = session_id
         rc.meta = None
         self.request_context = rc
         self.session = None
@@ -110,12 +108,11 @@ class _FakeCtx:
 @pytest_asyncio.fixture
 async def app_ctx():
     """Fresh AppContext per test, cleaned up afterwards."""
-    mgr = SessionManager(default_endpoint_key="SPC")
-    ctx = AppContext(session_manager=mgr)
+    ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     try:
         yield ctx
     finally:
-        await mgr.close_all()
+        await ctx.state.close()
 
 
 # Known-good SPC dataflow + dimension + codelist used by several tool-coverage
@@ -537,8 +534,8 @@ class TestEdgeCases:
         # The call succeeded (no 401, no exception). Now verify the session
         # object carries the configured header + default params. A call was
         # made, so _get_session() will have been invoked.
-        session = app_ctx.get_session(ctx)
-        statsnz_client = session.clients.get("STATSNZ")
+        state = app_ctx.state
+        statsnz_client = state.clients.get("STATSNZ")
         assert statsnz_client is not None, "STATSNZ client should be pooled"
         assert statsnz_client.session is not None, (
             "httpx session should be created after first call"
@@ -654,9 +651,9 @@ class TestEdgeCases:
         self, monkeypatch
     ):
         """
-        When AppContext IS present, the session's default_endpoint_key comes
-        from the SessionManager's default_endpoint_key, which app_lifespan
-        reads from SDMX_ENDPOINT. SDMX_BASE_URL does not apply to sessions.
+        When AppContext IS present, the default_endpoint_key comes from
+        GatewayState, which app_lifespan seeds from SDMX_ENDPOINT.
+        SDMX_BASE_URL does not apply on that path.
         """
         monkeypatch.setenv("SDMX_ENDPOINT", "ECB")
         # SDMX_BASE_URL is irrelevant on the AppContext path
@@ -666,17 +663,16 @@ class TestEdgeCases:
         )
 
         # Mimic what app_lifespan does: read SDMX_ENDPOINT and construct the
-        # SessionManager with that default.
+        # GatewayState with that default.
         default_endpoint = os.getenv("SDMX_ENDPOINT", "SPC")
-        mgr = SessionManager(default_endpoint_key=default_endpoint)
+        app_ctx_local = AppContext(state=GatewayState(default_endpoint_key=default_endpoint))
         try:
-            app_ctx_local = AppContext(session_manager=mgr)
             ctx = _FakeCtx(app_ctx_local)
 
-            session = app_ctx_local.get_session(ctx)
-            assert session.default_endpoint_key == "ECB", (
-                "SDMX_ENDPOINT=ECB should yield session default 'ECB', got "
-                + session.default_endpoint_key
+            state = app_ctx_local.state
+            assert state.default_endpoint_key == "ECB", (
+                "SDMX_ENDPOINT=ECB should yield server default 'ECB', got "
+                + state.default_endpoint_key
             )
             # And CUSTOM is NOT the resolved key on this path, even though
             # SDMX_BASE_URL is set.
@@ -685,26 +681,22 @@ class TestEdgeCases:
             _, ep_key = await _resolve_client(ctx=ctx, endpoint=None)
             assert ep_key == "ECB"
         finally:
-            await mgr.close_all()
+            await app_ctx_local.state.close()
 
     @pytest.mark.asyncio
     async def test_sdmx_endpoint_startup_override(self, monkeypatch):
         """
-        With no session yet created, a fresh SessionManager built from
-        SDMX_ENDPOINT=ECB produces a first session whose default is ECB,
-        not the hardcoded SPC fallback.
+        A GatewayState built from SDMX_ENDPOINT=ECB defaults to ECB, not the
+        hardcoded SPC fallback.
         """
         monkeypatch.setenv("SDMX_ENDPOINT", "ECB")
         # Mimic app_lifespan's construction step.
         default_endpoint = os.getenv("SDMX_ENDPOINT", "SPC")
-        mgr = SessionManager(default_endpoint_key=default_endpoint)
+        app_ctx_local = AppContext(state=GatewayState(default_endpoint_key=default_endpoint))
         try:
-            app_ctx_local = AppContext(session_manager=mgr)
-            ctx = _FakeCtx(app_ctx_local)
-            session = app_ctx_local.get_session(ctx)
-            assert session.default_endpoint_key == "ECB"
+            assert app_ctx_local.state.default_endpoint_key == "ECB"
         finally:
-            await mgr.close_all()
+            await app_ctx_local.state.close()
 
 
 # ===========================================================================
@@ -899,7 +891,7 @@ class TestFullStackSubprocess:
                     assert isinstance(dict_c.get("dataflows"), list)
 
                     # Scenario D: list_dataflows with no endpoint= still
-                    # reports the startup default (SPC). The session default
+                    # reports the startup default (SPC). The server default
                     # is immutable — there is no switch_endpoint tool.
                     try:
                         res_d = await session.call_tool(
@@ -912,25 +904,25 @@ class TestFullStackSubprocess:
                         )
                     if res_d.isError:
                         pytest.skip(
-                            "SPC list_dataflows (session default) errored: "
+                            "SPC list_dataflows (server default) errored: "
                             + str(res_d.content)
                         )
                     dict_d = self._extract_result(res_d)
                     assert dict_d.get("agency_id") == "SPC", (
-                        "Session default is SPC; list_dataflows with no "
+                        "Server default is SPC; list_dataflows with no "
                         "endpoint= should report agency_id='SPC'; got "
                         + repr(dict_d.get("agency_id"))
                     )
 
                     # Scenario E: after the ECB call in scenario C, the
-                    # session default is still SPC — per-call endpoint=
+                    # server default is still SPC — per-call endpoint=
                     # does not mutate the default.
                     res_e = await session.call_tool(
                         "get_current_endpoint", arguments={}
                     )
                     dict_e = self._extract_result(res_e)
                     assert dict_e.get("key") == "SPC", (
-                        "Session default must remain SPC after per-call "
+                        "Server default must remain SPC after per-call "
                         "endpoint='ECB'; got " + repr(dict_e)
                     )
         except FileNotFoundError as e:

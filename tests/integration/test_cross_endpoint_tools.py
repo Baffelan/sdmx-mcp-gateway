@@ -6,22 +6,20 @@ Two parallel tool calls targeting different endpoints must hit the right base UR
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app_context import AppContext
-from session_manager import SessionManager
+from app_context import AppContext, GatewayState
 
 
 class _FakeCtx:
-    def __init__(self, app_ctx, sid="default"):
+    def __init__(self, app_ctx):
         class RC:
             pass
 
         rc = RC()
         rc.lifespan_context = app_ctx
-        rc.session_id = sid
         rc.meta = None
         self.request_context = rc
         self.session = None
@@ -43,8 +41,7 @@ async def test_parallel_cross_endpoint_hits_distinct_base_urls():
     # Pick a second endpoint that's configured; prefer ECB, fall back to any other.
     ep_b = "ECB" if "ECB" in available else next(k for k in available if k != "SPC")
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     seen_base_urls: list[str] = []
@@ -84,10 +81,10 @@ async def test_parallel_cross_endpoint_hits_distinct_base_urls():
         f"base_urls={seen_base_urls}"
     )
 
-    # Both endpoints are now pooled on the session
-    session = app_ctx.get_session(ctx)
-    assert {"SPC", ep_b}.issubset(session.clients.keys()), (
-        f"Pool should contain both endpoints; got {set(session.clients.keys())}"
+    # Both endpoints are now pooled on the gateway state
+    state = app_ctx.state
+    assert {"SPC", ep_b}.issubset(state.clients.keys()), (
+        f"Pool should contain both endpoints; got {set(state.clients.keys())}"
     )
 
 
@@ -100,13 +97,12 @@ async def test_mismatch_hint_points_at_registered_endpoint_on_error():
     assert "SPC" in available
     ep_b = "ECB" if "ECB" in available else next(k for k in available if k != "SPC")
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     # Seed the registry: pretend we learned about DF_SHARED on SPC earlier.
-    session = app_ctx.get_session(ctx)
-    session.register_dataflow("SPC", "DF_SHARED")
+    state = app_ctx.state
+    state.register_dataflow("SPC", "DF_SHARED")
 
     async def failing_impl(client, dataflow_id, agency_id=None, ctx=None):
         return {"error": "404 not found on " + client.base_url}
@@ -130,8 +126,7 @@ async def test_mismatch_hint_points_at_registered_endpoint_on_error():
 @pytest.mark.asyncio
 async def test_no_hint_when_error_is_not_a_404():
     """Network errors without a not-found signal should not emit a mismatch hint."""
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def network_error_impl(client, dataflow_id, agency_id=None, ctx=None):
@@ -162,13 +157,12 @@ async def test_get_code_usage_soft_failure_emits_sharp_hint():
     available = list(SDMX_ENDPOINTS.keys())
     ep_b = "ECB" if "ECB" in available else next(k for k in available if k != "SPC")
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     # Pretend we've seen DF_ELSEWHERE on SPC
-    session = app_ctx.get_session(ctx)
-    session.register_dataflow("SPC", "DF_ELSEWHERE")
+    state = app_ctx.state
+    state.register_dataflow("SPC", "DF_ELSEWHERE")
 
     # Force _fetch_constraint_info to return an empty _ConstraintInfo
     from main_server import _ConstraintInfo
@@ -194,11 +188,10 @@ async def test_get_code_usage_soft_failure_emits_sharp_hint():
 
 
 @pytest.mark.asyncio
-async def test_list_available_endpoints_marks_session_default_as_current():
+async def test_list_available_endpoints_marks_server_default_as_current():
     """Regression: list_available_endpoints must not AttributeError on the
     removed session.endpoint_key mirror field."""
-    mgr = SessionManager(default_endpoint_key="ECB")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="ECB"))
     ctx = _FakeCtx(app_ctx)
 
     from main_server import list_available_endpoints as handler
@@ -220,12 +213,11 @@ async def test_validate_query_populates_suggestion_with_mismatch_hint():
     available = list(SDMX_ENDPOINTS.keys())
     ep_b = "ECB" if "ECB" in available else next(k for k in available if k != "SPC")
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
-    session = app_ctx.get_session(ctx)
-    session.register_dataflow("SPC", "DF_ELSEWHERE")
+    state = app_ctx.state
+    state.register_dataflow("SPC", "DF_ELSEWHERE")
 
     async def failing_validate(client, dataflow_id, key=None, filters=None,
                                 start_period=None, end_period=None,
@@ -267,13 +259,12 @@ async def test_compare_dataflow_dimensions_pair_hints():
     available = list(SDMX_ENDPOINTS.keys())
     ep_b = "ECB" if "ECB" in available else next(k for k in available if k != "SPC")
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
-    session = app_ctx.get_session(ctx)
+    state = app_ctx.state
     # Only DF_A is registered on SPC; DF_B is unknown.
-    session.register_dataflow("SPC", "DF_A")
+    state.register_dataflow("SPC", "DF_A")
 
     # Simulate a 404 inside the try by forcing get_structure_summary to raise.
     from sdmx_progressive_client import SDMXProgressiveClient
@@ -304,8 +295,7 @@ async def test_compare_dataflow_dimensions_pair_hints():
 async def test_get_code_usage_soft_failure_no_hint_when_unregistered():
     """When a dataflow has simply no constraint and isn't known elsewhere,
     the soft-failure return should NOT append a noisy generic hint."""
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     from main_server import _ConstraintInfo
@@ -336,8 +326,7 @@ async def test_probe_data_url_registers_dataflow_on_nonempty_success():
     Regression guard for a drift where the handler checked status == "ok"
     while the impl emits status == "nonempty" (ProbeStatus Literal).
     """
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def nonempty_probe(
@@ -350,7 +339,7 @@ async def test_probe_data_url_registers_dataflow_on_nonempty_success():
         sample_limit=5,
         max_distinct_per_dim=10,
         timeout_ms=10000,
-        **_kwargs,  # swallow session cache kwargs added for M1
+        **_kwargs,  # swallow probe_cache / probe_cache_lock kwargs
     ):
         return {
             "status": "nonempty",
@@ -365,7 +354,10 @@ async def test_probe_data_url_registers_dataflow_on_nonempty_success():
             "notes": [],
         }
 
-    with patch("tools.probing_tools.probe_data_url", side_effect=nonempty_probe):
+    built = MagicMock(url="https://stats-sdmx-disseminate.pacificdata.org/rest/data/DF_PROBED/A")
+    with patch("tools.probing_tools.probe_data_url", side_effect=nonempty_probe), patch(
+        "main_server.build_data_url", AsyncMock(return_value=built)
+    ):
         from main_server import probe_data_url as handler
 
         result = await handler(
@@ -376,31 +368,28 @@ async def test_probe_data_url_registers_dataflow_on_nonempty_success():
         )
 
     assert result.status == "nonempty"
-    session = app_ctx.get_session(ctx)
-    assert "DF_PROBED" in session.known_dataflows.get("SPC", set()), (
+    state = app_ctx.state
+    assert "DF_PROBED" in state.known_dataflows.get("SPC", set()), (
         "Expected probe_data_url to register DF_PROBED on SPC after a "
-        "nonempty success; registry has: " + repr(session.known_dataflows)
+        "nonempty success; registry has: " + repr(state.known_dataflows)
     )
 
 
 @pytest.mark.asyncio
-async def test_probe_cache_is_session_scoped_audit_m1():
-    """Audit M1: Session A's cached probe result must not surface on
-    Session B's probe call for the same URL.
-
-    Pre-fix the probe cache was module-level, keyed on URL fingerprint +
-    shaping params. Two sessions hitting the same URL meant the second
-    served the first's cached payload (including sample_observations).
-    Now the cache lives on SessionState; sessions are independent.
+async def test_probe_cache_is_process_wide_and_locked():
+    """The probe_data_url handler threads the process-wide GatewayState
+    probe_cache and its lock into the impl, so a second caller probing the
+    same URL is served the cached result. MCP 2026-07-28 has no sessions and
+    probes only read public statistics, so sharing is intended.
     """
     from main_server import probe_data_url as handler
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
-    ctx_a = _FakeCtx(app_ctx, sid="session-A")
-    ctx_b = _FakeCtx(app_ctx, sid="session-B")
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
+    ctx_a = _FakeCtx(app_ctx)
+    ctx_b = _FakeCtx(app_ctx)
 
-    impl_calls: list[str] = []
+    seen: list[tuple[object, object]] = []
+    impl_runs = 0
 
     async def recording_probe(
         client,
@@ -416,16 +405,12 @@ async def test_probe_cache_is_session_scoped_audit_m1():
         probe_cache=None,
         probe_cache_lock=None,
     ):
-        # Side effect: record which cache instance was threaded in so we
-        # can assert each session got its own.
-        impl_calls.append(
-            "cache_id="
-            + str(id(probe_cache) if probe_cache is not None else None)
-        )
-        # Actually exercise the cache so the second call-for-same-URL is a hit.
+        nonlocal impl_runs
+        seen.append((probe_cache, probe_cache_lock))
         key = "test-key"
         if probe_cache is not None and key in probe_cache:
-            return probe_cache[key]
+            return probe_cache.get(key)
+        impl_runs += 1
         result = {
             "status": "nonempty",
             "observation_count": 7,
@@ -435,38 +420,29 @@ async def test_probe_cache_is_session_scoped_audit_m1():
             "has_time_dimension": False,
             "geo_dimension_id": None,
             "sample_observations": [],
-            "query_fingerprint": "fp-" + str(id(probe_cache)),
+            "query_fingerprint": "fp-" + str(impl_runs),
             "notes": [],
         }
         if probe_cache is not None:
-            probe_cache[key] = result
+            probe_cache.put(key, result)
         return result
 
     with patch("tools.probing_tools.probe_data_url", side_effect=recording_probe):
         result_a = await handler(
-            data_url="https://example/data/DF/A",
+            data_url="https://stats-sdmx-disseminate.pacificdata.org/rest/data/DF/A",
             endpoint="SPC",
             ctx=ctx_a,
         )
         result_b = await handler(
-            data_url="https://example/data/DF/A",  # same URL
+            data_url="https://stats-sdmx-disseminate.pacificdata.org/rest/data/DF/A",  # same URL
             endpoint="SPC",
             ctx=ctx_b,
         )
 
-    # Both handler calls fired the impl (neither was served from a
-    # cross-session cache); fingerprints differ because each session
-    # had a distinct cache dict used to derive the fingerprint.
-    assert len(impl_calls) == 2
-    assert result_a.query_fingerprint != result_b.query_fingerprint, (
-        "Expected distinct query_fingerprints from two sessions; same value "
-        "would indicate the impl was served a shared cache."
-    )
-    # Each session's probe_cache now holds its own entry; sessions are isolated.
-    session_a = app_ctx.get_session(ctx_a)
-    session_b = app_ctx.get_session(ctx_b)
-    assert session_a.probe_cache is not session_b.probe_cache
-    assert "test-key" in session_a.probe_cache
-    assert "test-key" in session_b.probe_cache
-    # And the stored entries are distinct objects (from distinct calls)
-    assert session_a.probe_cache["test-key"] is not session_b.probe_cache["test-key"]
+    assert len(seen) == 2
+    for cache, lock in seen:
+        assert cache is app_ctx.state.probe_cache
+        assert lock is app_ctx.state.lock
+    # Only the first call computed; the second was a shared-cache hit.
+    assert impl_runs == 1
+    assert result_a.query_fingerprint == result_b.query_fingerprint == "fp-1"

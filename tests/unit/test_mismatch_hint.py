@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from session_manager import SessionState
+from app_context import GatewayState
 
 
 def test_mismatch_hint_names_known_endpoint_when_dataflow_seen_elsewhere():
     from main_server import _build_mismatch_hint
 
-    state = SessionState(session_id="s1", default_endpoint_key="SPC")
+    state = GatewayState(default_endpoint_key="SPC")
     state.register_dataflow("FBOS", "CPI")
 
     hint = _build_mismatch_hint(state, resolved_endpoint="SBS", dataflow_id="CPI")
@@ -22,7 +22,7 @@ def test_mismatch_hint_names_known_endpoint_when_dataflow_seen_elsewhere():
 def test_mismatch_hint_generic_when_dataflow_never_seen():
     from main_server import _build_mismatch_hint
 
-    state = SessionState(session_id="s1", default_endpoint_key="SPC")
+    state = GatewayState(default_endpoint_key="SPC")
     hint = _build_mismatch_hint(state, resolved_endpoint="SPC", dataflow_id="UNKNOWN_DF")
 
     assert "UNKNOWN_DF" not in hint  # no false-specific pointing
@@ -34,7 +34,7 @@ def test_mismatch_hint_generic_when_dataflow_never_seen():
 def test_mismatch_hint_no_dataflow_id_returns_generic():
     from main_server import _build_mismatch_hint
 
-    state = SessionState(session_id="s1", default_endpoint_key="SPC")
+    state = GatewayState(default_endpoint_key="SPC")
     hint = _build_mismatch_hint(state, resolved_endpoint="SPC", dataflow_id=None)
 
     assert "endpoint" in hint.lower()
@@ -49,7 +49,7 @@ def test_mismatch_hint_steers_toward_agency_for_sub_agency_id():
     the sub-agency owner."""
     from main_server import _build_mismatch_hint
 
-    state = SessionState(session_id="s1", default_endpoint_key="OECD")
+    state = GatewayState(default_endpoint_key="OECD")
     hint = _build_mismatch_hint(
         state,
         resolved_endpoint="OECD",
@@ -72,7 +72,7 @@ def test_mismatch_hint_at_symbol_loses_to_known_elsewhere_priority():
     branch wins — that's a stronger signal than the generic @-heuristic."""
     from main_server import _build_mismatch_hint
 
-    state = SessionState(session_id="s1", default_endpoint_key="OECD")
+    state = GatewayState(default_endpoint_key="OECD")
     state.register_dataflow("ESTAT", "DSD_STRANGE@DF_EDGE_CASE")
 
     hint = _build_mismatch_hint(

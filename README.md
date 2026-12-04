@@ -2,15 +2,15 @@
 
 A Model Context Protocol (MCP) server that provides progressive discovery tools for SDMX statistical artefacts and data. This implementation enables AI agents to explore and access SDMX-compliant statistical data repositories through interactive tools, resources, and prompts.
 
-**Version 0.2.0** - Now with structured outputs, Streamable HTTP transport, and elicitation support.
+**Version 0.3.0** - Built on MCP Python SDK v2, with read-only tool annotations and an experimental code mode.
 
 ## 🚀 Key Features
 
 - **Progressive Discovery**: Reduces metadata transfer from 100KB+ to ~2.5KB
 - **Structured Outputs**: All tools return validated Pydantic models
 - **Multiple Transports**: STDIO (development) and Streamable HTTP (production)
-- **Interactive Elicitation**: User confirmation dialogs for endpoint switching
-- **Multi-Provider Support**: SPC, FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS
+- **Code Mode (experimental)**: one sandboxed script can chain and parallelise many tool calls (`SDMX_CODE_MODE`)
+- **Multi-Provider Support**: SPC, FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS, STATSNZ
 
 ## Quick Start
 
@@ -20,7 +20,7 @@ A public instance of this server is hosted on Railway. Point any MCP client at t
 https://sdmx-mcp-gateway-production.up.railway.app/mcp
 ```
 
-Transport is Streamable HTTP. The endpoint is shared and stateless from the client's perspective; each MCP session gets its own server-side state (endpoint selection, client pool, mismatch-hint cache).
+Transport is Streamable HTTP. Both 2025-era clients and stateless 2026-07-28 clients are served. Server-side state (client pool, caches, mismatch hints) is shared by the whole process, not kept per session. The Docker image runs with `--stateless`: no `Mcp-Session-Id` is issued, so a restart or redeploy cannot leave a client holding an unknown session (HTTP 404 "Session not found").
 
 Quick check that it responds:
 
@@ -70,9 +70,9 @@ Traditional SDMX queries with `references=all` return 100KB+ of XML metadata, ov
 
 ```
 sdmx-mcp-gateway/
-├── main_server.py              # FastMCP server, tool/resource/prompt registration, CLI
-├── app_context.py              # Lifespan management & shared resources
-├── session_manager.py          # Per-session client pools and caches
+├── main_server.py              # MCPServer (SDK v2), tool/resource/prompt registration, CLI
+├── app_context.py              # Lifespan and process-wide state (client pool, caches)
+├── code_mode.py                # Experimental sandboxed scripting (run_sdmx_script)
 ├── config.py                   # Endpoint registry (SDMX_ENDPOINTS) and provider quirks
 ├── sdmx_progressive_client.py  # SDMX 2.1 REST client
 ├── utils.py                    # Validation & utilities
@@ -99,7 +99,7 @@ sdmx-mcp-gateway/
 | Tool                     | Description                               | Output Schema               |
 | ------------------------ | ----------------------------------------- | --------------------------- |
 | `list_dataflows`         | Find dataflows by keyword                 | `DataflowListResult`        |
-| `get_dataflow_structure` | Get dimensions and structure              | `DataflowStructureResult`   |
+| `get_dataflow_structure` | Get dimensions and structure; `include_availability=True` also returns the codes and time range that have data | `DataflowStructureResult`   |
 | `get_dimension_codes`    | Explore codes for a dimension             | `DimensionCodesResult`      |
 | `get_data_availability`  | Check what data exists                    | `DataAvailabilityResult`    |
 | `get_structure_diagram`  | Generate Mermaid diagram of relationships | `StructureDiagramResult`    |
@@ -112,12 +112,14 @@ sdmx-mcp-gateway/
 | `check_time_availability` | Check whether a period is likely to have data | `TimeAvailabilityResult` |
 | `find_code_usage_across_dataflows` | Find every dataflow with data for a code | `CrossDataflowCodeUsageResult` |
 | `compare_dataflow_dimensions` | Compare dimensions across two dataflows | `DataflowDimensionComparisonResult` |
-| `probe_data_url`         | Test whether an exact data query returns data | `ProbeResult`           |
+| `probe_data_url`         | Test whether an exact data query returns data; with `dataflow_id` + `filters` it builds the URL itself and returns it as `data_url` | `ProbeResult`           |
 | `suggest_nonempty_queries` | Suggest nearby non-empty queries        | `SuggestionResult`          |
+
+The shortest path for an LLM client is `list_dataflows` → `get_dataflow_structure(include_availability=True)` → `probe_data_url(dataflow_id, filters)` (use the returned `data_url`) → `suggest_nonempty_queries` if empty. That is three model round trips instead of the five needed when codes, availability, URL building and probing are separate steps, and round trips, not payloads, dominate an agent's time and tokens.
 
 Every dataflow returned by `list_dataflows` and `get_dataflow_structure` carries a `structure_url`: the provider's full-structure query (`references=all`) for that dataflow, dataflow plus DSD plus every codelist in one request. Progressive discovery keeps that payload out of the model's context; the URL lets a downstream parser fetch it once when it needs the whole thing, for example [SDMXerWizard](https://github.com/Baffelan/SDMXerWizard.jl)'s `load_schema(url=...)`.
 
-SDMX 2.1 has no server-side pagination, so `list_dataflows` fetches a provider's entire dataflow listing under the hood even when `limit` is small; for ESTAT that listing alone is 37 MB. The parsed result is cached process-wide (shared across every session, not per client) for `DATAFLOW_CACHE_TTL_S` seconds (default `900`, 15 minutes), keyed on the base URL, agency, and the other parameters that change the answer. The result's `next_step` field always states whether that call was served from cache and, if so, how old the entry is, so a caller never has to guess. Pass `fresh=True` to bypass the cache and force a live re-fetch; the fresh result still refreshes the cache for everyone else. Use `fresh=True` for liveness checks, where a cached answer would say nothing about whether the provider is reachable right now.
+SDMX 2.1 has no server-side pagination, so `list_dataflows` fetches a provider's entire dataflow listing under the hood even when `limit` is small; for ESTAT that listing alone is 37 MB. The parsed result is cached process-wide (shared across every session, not per client) for `SDMX_CACHE_TTL_S` seconds (default `900`, 15 minutes), keyed on the base URL, agency, and the other parameters that change the answer. The result's `next_step` field always states whether that call was served from cache and, if so, how old the entry is, so a caller never has to guess. Pass `fresh=True` to bypass the cache and force a live re-fetch; the fresh result still refreshes the cache for everyone else. Use `fresh=True` for liveness checks, where a cached answer would say nothing about whether the provider is reachable right now.
 
 ### Reference Metadata
 
@@ -155,10 +157,10 @@ Each value's `key_context` is `null` in two different situations that a caller m
 
 | Tool                          | Description                            | Output Schema          |
 | ----------------------------- | -------------------------------------- | ---------------------- |
-| `get_current_endpoint`        | Show the session's default provider    | `EndpointInfo`         |
+| `get_current_endpoint`        | Show the server's default provider     | `EndpointInfo`         |
 | `list_available_endpoints`    | List all configured providers          | `EndpointListResult`   |
 
-The session default is set once at startup from the `SDMX_ENDPOINT` env var and is not mutable at runtime. To target a specific provider for an individual call, pass `endpoint=<KEY>` to any endpoint-scoped tool.
+The server default is set once at startup from the `SDMX_ENDPOINT` env var and is not mutable at runtime. To target a specific provider for an individual call, pass `endpoint=<KEY>` to any endpoint-scoped tool.
 
 ### Resources
 
@@ -198,7 +200,7 @@ Target a provider per call:
 list_dataflows(endpoint="ECB", limit=10)
 get_dataflow_structure(dataflow_id="DF_CPI", endpoint="FBOS")
 
-# Or rely on the session default (set at startup from SDMX_ENDPOINT env var)
+# Or rely on the server default (set at startup from SDMX_ENDPOINT env var)
 list_dataflows(limit=10)
 ```
 
@@ -227,10 +229,11 @@ pip install -r requirements.txt
 
 ### Dependencies
 
-- `mcp[cli]>=1.26.0` - Model Context Protocol SDK
+- `mcp[cli]>=2.3.0,<3` - Model Context Protocol SDK (v2)
 - `pydantic>=2.0.0` - Structured output validation
 - `httpx>=0.27.0` - Async HTTP client
 - `certifi>=2024.0.0` - SSL certificates
+- Optional `codemode` extra: `pydantic-monty>=1.7.0,<2` - sandbox for code mode (`uv sync --extra codemode`)
 
 ## Running the Server
 
@@ -686,7 +689,30 @@ get_dataflow_structure(dataflow_id="EXR", endpoint="ECB")
 build_data_url(dataflow_id="DF_CPI", filters={"GEO_AREA": "FJI"}, endpoint="FBOS")
 ```
 
-Calls without `endpoint=` use the session's default (set at server startup from the `SDMX_ENDPOINT` env var). Parallel calls to different providers are safe — each resolves independently.
+Calls without `endpoint=` use the server's default (set at startup from the `SDMX_ENDPOINT` env var). Parallel calls to different providers are safe — each resolves independently.
+
+## Code Mode (experimental)
+
+Instead of one tool call per discovery step, a client can send one short Python script that calls the tools as async functions and returns only the distilled answer. Dependent steps (structure → codes → URL → probe) chain inside the script, and independent ones run in parallel with `asyncio.gather`.
+
+```bash
+uv sync --extra codemode
+SDMX_CODE_MODE=1 uv run python main_server.py      # adds run_sdmx_script next to the 20 tools
+SDMX_CODE_MODE=only uv run python main_server.py   # lists only run_sdmx_script (~13K chars of tool definitions instead of ~112K)
+```
+
+```python
+import asyncio
+import sdmx
+
+flows = await sdmx.list_dataflows(keywords=["employment"], endpoint="SPC", limit=3)
+structures = await asyncio.gather(
+    *[sdmx.get_dataflow_structure(dataflow_id=f["id"], endpoint="SPC") for f in flows["dataflows"]]
+)
+{s["dataflow"]["id"]: len(s["structure"]["dimensions"]) for s in structures}
+```
+
+Scripts run in a [Monty](https://github.com/pydantic/monty) worker subprocess: a Python subset with no filesystem, network or environment access, reaching the outside only through the `sdmx` functions. Each script is limited to 25 tool calls (4 in flight), 60 seconds, 128 MiB and 16 KiB of printed output. A failed tool call raises a catchable `RuntimeError` inside the script, and the result lists every call with its duration. The tool description carries the full `sdmx` API, generated from the tools' signatures and docstrings.
 
 ## Structured Outputs
 
@@ -732,15 +758,27 @@ uv run pytest tests/e2e/
 
 ## Known Limitations
 
-### Multi-User Endpoint Isolation
+### Shared Server State
 
-Each MCP session has its own client pool (one `SDMXProgressiveClient` per endpoint it has touched) and its own mismatch-hint registry. STDIO mode uses a single session; HTTP transport uses `Mcp-Session-Id` headers for per-user isolation. Session state lives until the MCP session ends. The session default endpoint is immutable at runtime — set it via the `SDMX_ENDPOINT` env var at server startup.
+The client pool, probe cache and endpoint-mismatch hints are shared by every caller of a server process; MCP 2026-07-28 has no sessions to scope them to. They only hold public statistical metadata. The server default endpoint is immutable at runtime — set it via the `SDMX_ENDPOINT` env var at server startup.
+
+Every cache of provider answers (dataflow listings, structures, resolved `latest` versions, probe results) expires after `SDMX_CACHE_TTL_S` seconds (default `900`). The gateway never caches the data a dashboard shows, since dashboards fetch their data URLs live, but stale metadata could still point a model at a relabelled code or report a newly loaded query as empty; the expiry bounds how long that can last.
+
+### Fetched URLs Are Restricted
+
+`probe_data_url` and `suggest_nonempty_queries` only fetch URLs on the target endpoint's own origin (`scheme://host/` of its `base_url`). A URL belonging to another configured provider returns an error naming the right `endpoint=`; any other host is refused. This keeps the public gateway from being used to reach arbitrary hosts.
+
+### Usage Log
+
+Every tool call writes one JSON line to stderr on the `sdmx.usage` logger: tool, endpoint, dataflow id, client name, duration, response size and outcome. Other argument values (keywords, filters) are not logged.
 
 ## Project Status
 
 | Feature                   | Status      |
 | ------------------------- | ----------- |
-| SDK upgrade (v1.26.0)     | ✅ Complete |
+| SDK v2 (`MCPServer`, mcp 2.3) | ✅ Complete |
+| Read-only tool annotations | ✅ Complete |
+| Code mode (`run_sdmx_script`) | 🧪 Experimental |
 | Structured outputs        | ✅ Complete |
 | Streamable HTTP transport | ✅ Complete |
 | Lifespan context          | ✅ Complete |

@@ -1,6 +1,6 @@
 [project]
 name = "sdmx-mcp-gateway"
-version = "0.2.0"
+version = "0.3.0"
 description = "MCP server providing progressive discovery tools for SDMX statistical data"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -8,7 +8,7 @@ license = {text = "MIT"}
 keywords = ["mcp", "sdmx", "statistics", "data", "api"]
 
 dependencies = [
-    "mcp[cli]>=1.26.0,<2",  # v2 renames FastMCP -> MCPServer; lift the cap with that migration
+    "mcp[cli]>=2.3.0,<3",
     "pydantic>=2.0.0",
     "httpx>=0.27.0",
     "certifi>=2024.0.0",
@@ -26,6 +26,10 @@ dev = [
 
 sdmx = [
     "sdmx1>=2.22.0",
+]
+# Experimental code mode (run_sdmx_script); enabled at runtime with SDMX_CODE_MODE=1.
+codemode = [
+    "pydantic-monty>=1.7.0,<2",
 ]
 
 [tool.pytest.ini_options]

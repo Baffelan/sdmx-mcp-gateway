@@ -823,13 +823,12 @@ async def test_a_too_broad_result_does_not_claim_nothing_was_found():
 class _FakeCtx:
     """Minimal MCP Context stand-in, mirroring test_cross_endpoint_tools.py."""
 
-    def __init__(self, app_ctx, sid="default"):
+    def __init__(self, app_ctx):
         class RC:
             pass
 
         rc = RC()
         rc.lifespan_context = app_ctx
-        rc.session_id = sid
         rc.meta = None
         self.request_context = rc
         self.session = None
@@ -845,11 +844,9 @@ async def test_the_wrapper_registers_the_dataflow_only_on_a_confirmed_channel():
     evidence the dataflow is real and worth remembering for mismatch hints."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def confirmed_impl(client, dataflow_id, key=None, agency_id=None, ctx=None):
@@ -868,8 +865,8 @@ async def test_the_wrapper_registers_the_dataflow_only_on_a_confirmed_channel():
 
         await handler(dataflow_id="DF_SDG", endpoint="SPC", ctx=ctx)
 
-    session = app_ctx.get_session(ctx)
-    assert "DF_SDG" in session.snapshot_known_dataflows().get("SPC", frozenset())
+    state = app_ctx.state
+    assert "DF_SDG" in state.snapshot_known_dataflows().get("SPC", frozenset())
 
 
 @pytest.mark.asyncio
@@ -878,11 +875,9 @@ async def test_the_wrapper_does_not_register_on_unsupported_or_inconclusive_chan
     must not be recorded as if it were."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def unconfirmed_impl(client, dataflow_id, key=None, agency_id=None, ctx=None):
@@ -901,8 +896,8 @@ async def test_the_wrapper_does_not_register_on_unsupported_or_inconclusive_chan
 
         await handler(dataflow_id="EXR", endpoint="ECB", ctx=ctx)
 
-    session = app_ctx.get_session(ctx)
-    assert "EXR" not in session.snapshot_known_dataflows().get("ECB", frozenset())
+    state = app_ctx.state
+    assert "EXR" not in state.snapshot_known_dataflows().get("ECB", frozenset())
 
 
 @pytest.mark.asyncio
@@ -912,11 +907,9 @@ async def test_the_wrapper_registers_when_dsd_attributes_is_too_broad():
     registered as confirmed, preventing spurious mismatch hints."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def too_broad_impl(client, dataflow_id, key=None, agency_id=None, ctx=None):
@@ -935,8 +928,8 @@ async def test_the_wrapper_registers_when_dsd_attributes_is_too_broad():
 
         await handler(dataflow_id="EXR", endpoint="ECB", ctx=ctx)
 
-    session = app_ctx.get_session(ctx)
-    assert "EXR" in session.snapshot_known_dataflows().get("ECB", frozenset())
+    state = app_ctx.state
+    assert "EXR" in state.snapshot_known_dataflows().get("ECB", frozenset())
 
 
 @pytest.mark.asyncio
@@ -951,11 +944,9 @@ async def test_the_wrapper_carries_key_context_through_for_a_partial_key_attribu
     withholds `value`, so this pins that behaviour through the wrapper too."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def partial_key_impl(client, dataflow_id, key=None, agency_id=None, ctx=None):
@@ -1333,11 +1324,9 @@ async def test_the_wrapper_builds_a_populated_metadata_coverage():
     raw dict and the model would ship undetected."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def coverage_impl(client, dataflow_id, key=None, agency_id=None, ctx=None):
@@ -1814,11 +1803,9 @@ async def test_the_attribute_wrapper_marks_an_unknown_attribute_as_an_error():
     indistinguishable and nothing would fail."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def unknown_impl(client, dataflow_id, attribute_id, key=None, agency_id=None, ctx=None):
@@ -1862,11 +1849,9 @@ async def test_the_attribute_wrapper_does_not_mark_a_declared_empty_attribute_as
     tool boundary."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def declared_empty_impl(
@@ -1910,11 +1895,9 @@ async def test_the_attribute_wrapper_passes_status_through_for_values():
     the deduped `distinct_values` count, not just the raw pair total."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def values_impl(client, dataflow_id, attribute_id, key=None, agency_id=None, ctx=None):
@@ -1957,11 +1940,9 @@ async def test_the_attribute_wrapper_passes_status_through_for_unestablished():
     confused with declared_empty at the tool boundary."""
     from unittest.mock import patch
 
-    from app_context import AppContext
-    from session_manager import SessionManager
+    from app_context import AppContext, GatewayState
 
-    mgr = SessionManager(default_endpoint_key="SPC")
-    app_ctx = AppContext(session_manager=mgr)
+    app_ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     ctx = _FakeCtx(app_ctx)
 
     async def unestablished_impl(

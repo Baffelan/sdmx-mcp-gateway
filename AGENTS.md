@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-An MCP server (`mcp.server.fastmcp.FastMCP`, `mcp[cli]>=1.26`) that lets LLM clients explore SDMX 2.1 statistical APIs step by step: dataflows, then structure, codes, availability, query building, and probing. It fetches only what each step needs, instead of pulling `references=all`. It exposes 20 tools, 4 resources (`sdmx://…`) and 4 prompts.
+An MCP server (`mcp.server.mcpserver.MCPServer`, MCP Python SDK v2, `mcp[cli]>=2.3,<3`) that lets LLM clients explore SDMX 2.1 statistical APIs step by step: dataflows, then structure, codes, availability, query building, and probing. It fetches only what each step needs, instead of pulling `references=all`. It exposes 20 read-only tools (plus the experimental `run_sdmx_script`, see Code mode), 4 resources (`sdmx://…`) and 4 prompts. It serves both 2025-era clients (handshake) and 2026-07-28 stateless clients; the monitor and SDMx Surfer still use 2025-era clients. Production runs `--stateless` (Dockerfile): no session IDs, so a redeploy cannot strand a client with "Session not found"; keep it that way, since no tool relies on per-session state.
 
 A separate service, `monitor/`, is a FastAPI health monitor. It checks the deployed gateway over MCP and checks each provider directly. It never imports gateway code.
 
@@ -12,9 +12,9 @@ Both are deployed on Railway. The hosted gateway is `https://sdmx-mcp-gateway-pr
 
 ```
 MCP call → @mcp.tool wrapper (main_server.py)
-  → _resolve_client(ctx, endpoint)              main_server.py:201
-  → AppContext.get_session(ctx) → SessionState  app_context.py / session_manager.py
-  → SessionState.get_or_create_client(key)      one SDMXProgressiveClient per endpoint per session
+  → _resolve_client(ctx, endpoint)              main_server.py
+  → AppContext.state → GatewayState             app_context.py (one per process)
+  → GatewayState.get_or_create_client(key)      one SDMXProgressiveClient per endpoint per process
   → tools/*.py impl (returns dict)              lazily imported inside the wrapper
   → SDMXProgressiveClient (httpx.AsyncClient)   sdmx_progressive_client.py
   → SDMX-ML parsed with xml.etree + utils.SDMX_NAMESPACES
@@ -29,17 +29,22 @@ MCP call → @mcp.tool wrapper (main_server.py)
   - `tools/probing_tools.py`: `probe_data_url`, `suggest_nonempty_queries`.
   - `tools/reference_metadata.py`: reference metadata.
   - `tools/developer_tools.py` is unreferenced. It is dead code.
-- **Endpoints.** `config.py:SDMX_ENDPOINTS` is the provider registry: SPC (default), FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS, STATSNZ, BAFFELAN. Each entry also holds the provider's quirks (`constraints.single_flow/bulk`, `references_support`, `auth`, `default_query_params`, `data_formats`, `metadata`, `dataflow_agency`). Put new provider behaviour in this config, not in `if ep == "X"` branches. Endpoints cannot be switched at runtime:
-  - `SDMX_ENDPOINT` sets the session default once, at startup.
+- **Endpoints.** `config.py:SDMX_ENDPOINTS` is the provider registry: SPC (default), FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS, STATSNZ. Each entry also holds the provider's quirks (`constraints.single_flow/bulk`, `references_support`, `auth`, `default_query_params`, `data_formats`, `metadata`, `dataflow_agency`). Put new provider behaviour in this config, not in `if ep == "X"` branches. Endpoints cannot be switched at runtime:
+  - `SDMX_ENDPOINT` sets the server default once, at startup (`app_lifespan` rejects unknown keys).
   - A single call can target another provider by passing `endpoint="ECB"`.
-- **Sessions.**
-  - `SessionManager` keys sessions by `Mcp-Session-Id`; STDIO uses `"default"`.
-  - Each `SessionState` holds a client pool, `known_dataflows` (used for endpoint-mismatch hints, `_maybe_mismatch_hint`), and a `probe_cache`. All are guarded by `threading.Lock`.
-  - `cleanup_expired_sessions()` has no production caller.
-- **Caches.**
-  - The dataflow-listing cache is module-level and shared across sessions: `_dataflow_cache` in `sdmx_progressive_client.py`, 32 entries, TTL `DATAFLOW_CACHE_TTL_S` (default 900), per-key asyncio locks. `fresh=True` bypasses it.
-  - `version_cache` and `_cache` are per client.
-  - `tools/probing_tools._probe_cache` is a module-level fallback, used only when no session cache is passed.
+- **State is process-wide, not per session.** MCP 2026-07-28 has no sessions and SDK v2 enters the lifespan once per process, so there is no session layer.
+  - `GatewayState` (`app_context.py`) holds the client pool, `known_dataflows` (endpoint-mismatch hints, `_maybe_mismatch_hint`) and `probe_cache`, guarded by `GatewayState.lock`.
+  - Do not reintroduce per-session state keyed by `Mcp-Session-Id`; cross-call state, if ever needed, should be a server-minted handle passed as a tool argument (SEP-2567).
+- **Caches.** Every cache of provider answers is a `TtlCache` (`ttl_cache.py`): bounded, and expiring after `SDMX_CACHE_TTL_S` (default 900). Stale metadata misleads silently (a relabelled code, a new DSD version, a query that has since received data), so never add a cache without expiry.
+  - The dataflow-listing cache is module-level and shared across sessions: `_dataflow_cache` in `sdmx_progressive_client.py`, 32 entries, per-key asyncio locks. `fresh=True` bypasses it.
+  - `version_cache` and `_cache` are per client (512 entries each).
+  - `tools/probing_tools._probe_cache` is a module-level fallback, used only when no explicit cache is passed; the server passes `GatewayState.probe_cache`. Both come from `new_probe_cache()` (1000 entries).
+  - Tests move cache time with `monkeypatch.setattr(ttl_cache, "_clock", ...)`, never by patching `time.monotonic`, which the event loop also reads.
+- **Code mode (experimental, `code_mode.py`).** `run_sdmx_script(code)` runs an LLM-written script in a Monty sandbox (pydantic-monty worker subprocess: no filesystem, network or env). The query tools are host functions in an importable `sdmx` module (`await sdmx.list_dataflows(...)`, `asyncio.gather` for parallel calls); the script's last expression is the result.
+  - Off by default. `SDMX_CODE_MODE=1` adds the tool; `SDMX_CODE_MODE=only` lists only it (the query tools stay callable inside the sandbox). Needs the `codemode` extra.
+  - `CODE_MODE_TOOLS` in `main_server.py` lists the exposed tools; `tests/integration/test_code_mode_tools.py` fails when a new tool is missing from it.
+  - `CodeModeRunner` limits per script: 25 host calls, 4 in flight, 60 s wall clock, 128 MiB heap, 16 KiB print output. Host exceptions surface in the script as catchable `RuntimeError("sdmx.<name> failed: …")`.
+  - `render_api()` generates the tool description from the bound tools' signatures and docstrings, so tool docstrings feed code mode too.
 - **Monitor (`monitor/`).**
   - `main.py` holds the `create_app()` FastAPI app and the APScheduler job. `cycle.py:run_cycle` runs one round of checks:
     - `checks_gateway.py` calls the gateway over MCP: `list_dataflows(fresh=True)`, `probe_data_url`, `list_available_endpoints`.
@@ -67,7 +72,7 @@ uv run python main_server.py                          # STDIO (default)
 uv run python main_server.py --transport streamable-http --port 8000 [--stateless] [--json-response] [--debug]
 uv run mcp dev ./main_server.py                       # MCP Inspector
 
-uv run pytest tests/unit tests/integration            # offline suite (~365 tests, a few seconds)
+uv run pytest tests/unit tests/integration            # offline suite (~395 tests, under 10 s)
 uv run pytest tests/unit/test_probing.py::test_name   # single test
 uv run pytest tests/e2e                               # live providers
 uv run ruff check <changed files>                     # the repo baseline is not lint-clean (mostly tests/scripts)
@@ -86,7 +91,7 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
   ```python
   @mcp.tool()
   async def list_dataflows(..., endpoint: str | None = None, fresh: bool = False,
-                           ctx: Context[Any, Any, Any] | None = None) -> DataflowListResult:
+                           ctx: Context[Any, Any] | None = None) -> DataflowListResult:
   ```
 
   - `ctx` comes last and is optional. `endpoint` is the per-call override.
@@ -101,7 +106,16 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
   - Probe and availability results separate `inconclusive` (HTTP 204, an HTML error page, a timeout) from `empty`.
   - `declared_empty` is separate from "missing".
   - `next_step` states the cache age.
-- **Async throughout.** Use `ctx.info(...)` and `ctx.report_progress(...)` for progress.
+- **Async throughout.** `ctx.info(...)` (deprecated MCP logging; emits `MCPDeprecationWarning` and is dropped for 2026-era clients that did not opt in) and `ctx.report_progress(...)` are the progress channels.
+- **Tool annotations.** Every query tool uses `@mcp.tool(annotations=_READ_ONLY_QUERY)` (`readOnlyHint`, `idempotentHint`, `openWorldHint`), which lets clients run them in parallel and auto-approve them. Keep it on new read-only tools.
+- **Every tools/call goes through `ToolCallMiddleware`** (`tool_call_middleware.py`, registered via `MCPServer(middleware=[...])`):
+  - It re-serialises JSON text content compactly. The SDK hard-codes `indent=2`, and LLM clients feed that text to the model, so this saves ~30% of result tokens. `structuredContent` is untouched.
+  - It logs one JSON line per call on the `sdmx.usage` logger: tool, endpoint, dataflow_id, client name, ms, bytes, outcome. Never add other argument values (keywords, filters) to that line.
+- **Model steps are the real cost for LLM clients.** Each step re-sends the client's prompt and tool definitions. Prefer tool options that let one call answer what used to need two dependent calls:
+  - `probe_data_url(dataflow_id, filters)` builds the URL with `build_data_url` and returns it as `data_url`.
+  - `get_dataflow_structure(include_availability=True)` attaches availability.
+  - Keep the MCPServer `instructions` describing this shortest path.
+- **Fetched URLs must stay on the endpoint's origin.** `_data_url_refusal` in `main_server.py` guards every tool that takes a caller-supplied URL (`probe_data_url`, `suggest_nonempty_queries`), with a prefix match on `scheme://host/` of the endpoint's `base_url`. Any new tool that fetches a caller-supplied URL must call it: the public gateway would otherwise fetch arbitrary hosts (SSRF), including from code-mode scripts.
 - **Logging.** Use `logging` to stderr only. Never `print` or write to stdout in server code, because it corrupts the STDIO transport.
 - **Environment.** Settings are read from the environment at import time (`config.py`, `sdmx_progressive_client.py`). Nothing loads `.env` automatically.
   - `SDMX_BASE_URL` only affects the fallback path when there is no AppContext.
@@ -110,10 +124,12 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
 
 ## Important Files
 
-- `main_server.py`: entry point (`main()` near the end), FastMCP instance (~L119), `_resolve_client`, and every registration. It is about 200 KB, so read it in ranges or grep for `@mcp.tool`.
+- `main_server.py`: entry point (`main()` near the end), the `MCPServer` instance with its `instructions`, `_READ_ONLY_QUERY`, `_resolve_client`, every registration, and the code-mode block (`CODE_MODE_TOOLS`, `run_sdmx_script`). Transport security and HTTP options are passed to `mcp.run(...)` in `main()`, not the constructor. It is about 200 KB, so read it in ranges or grep for `@mcp.tool`.
 - `config.py`: `SDMX_ENDPOINTS`, `get_dataflow_agency`, and the environment overrides.
 - `sdmx_progressive_client.py`: the HTTP client, auth headers, dataflow cache, and `clear_dataflow_cache()`.
-- `session_manager.py`, `app_context.py`: per-session state and the lifespan.
+- `app_context.py`: `GatewayState`, `AppContext` and `app_lifespan` (also starts and stops the code-mode runner).
+- `code_mode.py`: `CodeModeRunner`, `bind_tool`, `render_api`, `code_mode_enabled` / `code_mode_only`.
+- `tool_call_middleware.py`: `ToolCallMiddleware` (compact results and `sdmx.usage` log lines).
 - `utils.py`: `SDMX_NAMESPACES` and shared helpers.
 - `pyproject.toml`: the single pytest config (`[tool.pytest.ini_options]`); do not add a `pytest.ini`, it would shadow it. `Dockerfile` runs streamable-http on `${PORT:-8000}`.
 - `git stash list`: `shelved: BAFFELAN training endpoint …` holds a removed temporary training endpoint and an OECD probe-retry patch whose quirk no longer reproduces. Leave it unless asked.
@@ -121,7 +137,8 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
 ## Runtime/Tooling Preferences
 
 - Use uv, with `uv.lock` committed and `uv run …` for every command. Python is 3.12 (`.python-version`).
-- `mcp` is capped `<2` in `pyproject.toml`, `requirements.txt` and `monitor/pyproject.toml`: SDK v2 removes `mcp.server.fastmcp`. Lift the cap only as part of the v2 migration.
+- MCP SDK is v2 (`mcp[cli]>=2.3,<3`). The SDK v2 docs (https://py.sdk.modelcontextprotocol.io/) are the reference, not v1 FastMCP examples. `monitor/` stays on SDK v1 (`mcp<2`) with its own lockfile; it doubles as a 2025-era client compatibility check.
+- Optional extras: `dev` (tests, ruff) and `codemode` (`pydantic-monty`). Use `uv sync --extra dev --extra codemode` locally. The Docker image installs neither, so `SDMX_CODE_MODE` must stay unset there unless the Dockerfile adds `--extra codemode`.
 - `requirements.txt` is a hand-maintained mirror of the core dependencies. Update it whenever `pyproject.toml` dependencies change.
 - The Docker image uses `uv sync --frozen --no-dev`. Keep `uv.lock` in sync (`uv lock`) after any dependency change.
 - There is no CI and no pre-commit. Run the checks yourself.
@@ -135,7 +152,7 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
   - Unit tests: `patch.object(client, "_get_session")` with `AsyncMock`.
   - Integration tests: `MagicMock(spec=SDMXProgressiveClient)`; patch names in the module where they are looked up (`patch("tools.sdmx_tools.get_dataflow_structure")`, `patch("main_server._fetch_constraint_info")`).
   - HTTP: `@respx.mock` with `respx.get(url).respond(...)`. Build the client inside the mock.
-- To call tool wrappers with `endpoint=` in-process, build `SessionManager(default_endpoint_key="SPC")` + `AppContext` and a `_FakeCtx`. See `tests/integration/test_cross_endpoint_tools.py`.
+- To call tool wrappers with `endpoint=` in-process, build `AppContext(state=GatewayState(default_endpoint_key="SPC"))` and a `_FakeCtx`. See `tests/integration/test_cross_endpoint_tools.py`.
 - Live tests:
   - `tests/e2e/test_multiendpoint_smoke*.py` skips itself when SPC or ECB is unreachable.
   - `tests/e2e/test_live_api.py` has no such guard.

@@ -7,7 +7,7 @@ enabling automatic validation and JSON Schema generation for the MCP protocol.
 Following MCP SDK v2 best practices for structured output support.
 """
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -223,6 +223,11 @@ class DataflowStructureResult(BaseModel):
     dataflow: DataflowInfo = Field(description="Dataflow metadata")
     structure: StructureInfo = Field(description="Data structure definition")
     next_steps: list[str] = Field(description="Suggested next actions")
+    availability: Optional["DataAvailabilityResult"] = Field(
+        default=None,
+        description="Actual data availability (codes with data per dimension, time range), "
+        "present when the call passed include_availability=True",
+    )
 
 
 # =============================================================================
@@ -848,6 +853,12 @@ class ProbeResult(BaseModel):
         default_factory=dict,
         description="Summary of observed dimension values",
     )
+    attributes: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description="Distinct non-empty values of the attribute columns in the probed rows "
+        "(e.g. UNIT_MEASURE, UNIT_MULT, OBS_STATUS). UNIT_MULT is a power of ten: "
+        "'3' means the values are in thousands.",
+    )
     has_time_dimension: bool = Field(
         default=False, description="Whether a time dimension was detected"
     )
@@ -859,6 +870,12 @@ class ProbeResult(BaseModel):
     )
     query_fingerprint: str = Field(
         default="", description="SHA-256 fingerprint of the normalised query"
+    )
+    data_url: Optional[str] = Field(
+        default=None,
+        description="The exact data URL that was probed. When the probe was given "
+        "dataflow_id + filters, this is the URL build_data_url would return, so it can "
+        "be used directly as the dashboard/data URL without a separate build_data_url call.",
     )
     notes: list[str] = Field(
         default_factory=list, description="Diagnostic notes"
@@ -1072,3 +1089,58 @@ class ReferenceMetadataResult(BaseModel):
     notes: list[str] = Field(
         default_factory=list, description="Plain-language remarks for the caller"
     )
+
+
+# =============================================================================
+# Code Mode Schemas
+# =============================================================================
+
+
+class CodeModeCall(BaseModel):
+    """One host-function call made by a code-mode script."""
+
+    name: str = Field(description="Host function called (sdmx.<name>)")
+    args: str = Field(description="Compact, truncated rendering of the call arguments")
+    duration_ms: float = Field(description="Time spent in the call, excluding queueing")
+    ok: bool = Field(description="True when the call returned a value")
+    error: str | None = Field(
+        default=None,
+        description="Exception type and message raised by the call, or why it was cancelled",
+    )
+
+
+class CodeModeResult(BaseModel):
+    """Result from run_sdmx_script(): one sandboxed script run."""
+
+    status: Literal["ok", "error", "timeout", "limit_exceeded"] = Field(
+        description=(
+            "'ok' -- the script finished. 'error' -- it raised (syntax error, "
+            "uncaught exception); see `error`. 'timeout' -- it exceeded the "
+            "wall-clock or execution-time budget; `calls` holds the calls made "
+            "so far. 'limit_exceeded' -- it hit the host-call budget or the "
+            "memory limit; `result` is set when the script still finished."
+        )
+    )
+    result: Any = Field(
+        default=None,
+        description="JSON value of the script's trailing expression (null when none)",
+    )
+    stdout: str = Field(default="", description="Captured print() output, capped")
+    stdout_truncated: bool = Field(
+        default=False, description="True when print() output exceeded the cap and was cut"
+    )
+    error: str | None = Field(
+        default=None, description="Sandbox traceback or failure message when status is not 'ok'"
+    )
+    calls: list[CodeModeCall] = Field(
+        default_factory=list, description="Host calls in the order they started"
+    )
+    call_count: int = Field(default=0, description="Host calls started (refused ones excluded)")
+    refused_calls: int = Field(
+        default=0, description="Host calls refused because the call budget was spent"
+    )
+    duration_ms: float = Field(description="Wall-clock duration of the whole run")
+    next_step: str = Field(description="Suggested next action")
+
+
+DataflowStructureResult.model_rebuild()

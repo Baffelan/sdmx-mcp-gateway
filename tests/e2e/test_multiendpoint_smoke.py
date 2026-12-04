@@ -7,7 +7,7 @@ which mock SDMXProgressiveClient, these let the real client make real
 HTTP calls so we can catch end-to-end wiring bugs the mocks cannot see.
 
 Approach: "hybrid" per the smoke-test plan. We do not spawn a subprocess
-and drive it over stdio; we construct a real AppContext with SessionManager
+and drive it over stdio; we construct a real AppContext with GatewayState
 and call the @mcp.tool() handlers in-process with a minimal FakeCtx. This
 exercises the real lifespan data path (_resolve_client, client pooling,
 mismatch hints, per-call endpoint= routing) end-to-end without the MCP
@@ -26,8 +26,7 @@ import httpx
 import pytest
 import pytest_asyncio
 
-from app_context import AppContext
-from session_manager import SessionManager
+from app_context import AppContext, GatewayState
 
 
 # Skip the entire module if neither SPC nor ECB is reachable so CI runs
@@ -58,21 +57,19 @@ pytestmark = [
 
 class _FakeCtx:
     """
-    Minimal stand-in for mcp.server.fastmcp.Context.
+    Minimal stand-in for mcp.server.mcpserver.Context.
 
     Mirrors the shape used in tests/integration/test_cross_endpoint_tools.py:
-    request_context.lifespan_context is the AppContext; request_context.session_id
-    doubles as the stdio-side session identifier. The real mcp.Context exposes
+    request_context.lifespan_context is the AppContext. The real Context exposes
     async .info() for progress logging, so we stub that too.
     """
 
-    def __init__(self, app_ctx: AppContext, session_id: str = "default") -> None:
+    def __init__(self, app_ctx: AppContext) -> None:
         class RC:
             pass
 
         rc = RC()
         rc.lifespan_context = app_ctx
-        rc.session_id = session_id
         rc.meta = None
         self.request_context = rc
         self.session = None
@@ -97,12 +94,11 @@ class _FakeCtx:
 @pytest_asyncio.fixture
 async def app_ctx():
     """Fresh AppContext per test, cleaned up afterwards."""
-    mgr = SessionManager(default_endpoint_key="SPC")
-    ctx = AppContext(session_manager=mgr)
+    ctx = AppContext(state=GatewayState(default_endpoint_key="SPC"))
     try:
         yield ctx
     finally:
-        await mgr.close_all()
+        await ctx.state.close()
 
 
 # ---------------------------------------------------------------------------
@@ -112,7 +108,7 @@ async def app_ctx():
 
 @pytest.mark.asyncio
 async def test_scenario_1_default_endpoint_persists(app_ctx):
-    """get_current_endpoint() returns SPC both times when session default is SPC."""
+    """get_current_endpoint() returns SPC both times when server default is SPC."""
     from main_server import get_current_endpoint
 
     ctx = _FakeCtx(app_ctx)
@@ -127,13 +123,13 @@ async def test_scenario_1_default_endpoint_persists(app_ctx):
 
 
 # ---------------------------------------------------------------------------
-# Scenario 2: Per-call override leaves session default alone
+# Scenario 2: Per-call override leaves server default alone
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
 async def test_scenario_2_per_call_override_preserves_session_default(app_ctx):
-    """list_dataflows(endpoint='ECB') returns ECB data but leaves session on SPC."""
+    """list_dataflows(endpoint='ECB') returns ECB data but leaves the default on SPC."""
     from main_server import get_current_endpoint, list_dataflows
 
     ctx = _FakeCtx(app_ctx)
@@ -145,14 +141,14 @@ async def test_scenario_2_per_call_override_preserves_session_default(app_ctx):
 
     assert result.agency_id == "ECB", "ECB call should report ECB agency_id"
 
-    # Session default pointer unchanged
+    # Server default pointer unchanged
     ep = await get_current_endpoint(ctx=ctx)
     assert ep.key == "SPC"
     assert ep.agency_id == "SPC"
 
     # And both endpoints live in the pool now
-    session = app_ctx.get_session(ctx)
-    assert "ECB" in session.clients
+    state = app_ctx.state
+    assert "ECB" in state.clients
 
 
 # ---------------------------------------------------------------------------
@@ -185,9 +181,9 @@ async def test_scenario_3_parallel_cross_endpoint(app_ctx):
     assert ecb_result.agency_id == "ECB"
 
     # Both clients in pool, distinct base_urls
-    session = app_ctx.get_session(ctx)
-    assert set(session.clients.keys()) >= {"SPC", "ECB"}
-    assert session.clients["SPC"].base_url != session.clients["ECB"].base_url
+    state = app_ctx.state
+    assert set(state.clients.keys()) >= {"SPC", "ECB"}
+    assert state.clients["SPC"].base_url != state.clients["ECB"].base_url
 
 
 # ---------------------------------------------------------------------------
@@ -207,15 +203,15 @@ async def test_scenario_4_pool_reuses_warmed_client(app_ctx):
     except (httpx.ConnectError, httpx.ReadTimeout, httpx.TimeoutException) as e:
         pytest.skip("ECB unreachable on first call: " + str(e))
 
-    session = app_ctx.get_session(ctx)
-    first_client = session.clients["ECB"]
+    state = app_ctx.state
+    first_client = state.clients["ECB"]
 
     try:
         await list_dataflows(limit=3, endpoint="ECB", ctx=ctx)
     except (httpx.ConnectError, httpx.ReadTimeout, httpx.TimeoutException) as e:
         pytest.skip("ECB unreachable on second call: " + str(e))
 
-    second_client = session.clients["ECB"]
+    second_client = state.clients["ECB"]
     assert first_client is second_client, "Pool should reuse same client instance"
 
 
@@ -227,7 +223,7 @@ async def test_scenario_4_pool_reuses_warmed_client(app_ctx):
 @pytest.mark.asyncio
 async def test_scenario_5_pool_retains_clients_across_per_call_endpoints(app_ctx):
     """Two calls with different endpoint= values must leave both clients in
-    the pool. The session default is immutable — there is no switch_endpoint
+    the pool. The server default is immutable — there is no switch_endpoint
     tool anymore — so this tests the actual runtime invariant: the pool grows
     monotonically as new endpoints are touched and never evicts."""
     from main_server import list_dataflows
@@ -240,8 +236,8 @@ async def test_scenario_5_pool_retains_clients_across_per_call_endpoints(app_ctx
     except (httpx.ConnectError, httpx.ReadTimeout, httpx.TimeoutException) as e:
         pytest.skip("SPC unreachable: " + str(e))
 
-    session = app_ctx.get_session(ctx)
-    spc_client_after_first = session.clients["SPC"]
+    state = app_ctx.state
+    spc_client_after_first = state.clients["SPC"]
 
     # Warm ECB via per-call endpoint=
     try:
@@ -251,12 +247,12 @@ async def test_scenario_5_pool_retains_clients_across_per_call_endpoints(app_ctx
 
     # Both in the pool; the SPC client is the identical instance, not a
     # new one — per-call endpoint= never evicts.
-    assert session.clients["SPC"] is spc_client_after_first, (
+    assert state.clients["SPC"] is spc_client_after_first, (
         "SPC pool entry must be identical across calls to other endpoints"
     )
-    assert {"SPC", "ECB"}.issubset(session.clients.keys()), (
+    assert {"SPC", "ECB"}.issubset(state.clients.keys()), (
         "Both endpoints must be in pool after touching both; got "
-        + str(sorted(session.clients.keys()))
+        + str(sorted(state.clients.keys()))
     )
 
     # A second SPC call reuses the same client — the per-call `endpoint=` to
@@ -265,7 +261,7 @@ async def test_scenario_5_pool_retains_clients_across_per_call_endpoints(app_ctx
         await list_dataflows(limit=3, endpoint="SPC", ctx=ctx)
     except (httpx.ConnectError, httpx.ReadTimeout, httpx.TimeoutException) as e:
         pytest.skip("SPC unreachable on second touch: " + str(e))
-    assert session.clients["SPC"] is spc_client_after_first
+    assert state.clients["SPC"] is spc_client_after_first
 
 
 # ---------------------------------------------------------------------------
@@ -292,8 +288,8 @@ async def test_scenario_6_mismatch_hint_sharp_path(app_ctx):
         pytest.skip("SPC returned no dataflows; cannot seed registry")
 
     # The registry should have been populated by list_dataflows
-    session = app_ctx.get_session(ctx)
-    assert "SPC" in session.known_dataflows and session.known_dataflows["SPC"], (
+    state = app_ctx.state
+    assert "SPC" in state.known_dataflows and state.known_dataflows["SPC"], (
         "list_dataflows should have registered at least one dataflow on SPC"
     )
 
@@ -343,53 +339,6 @@ async def test_scenario_7_mismatch_hint_generic_path(app_ctx):
         "Generic mismatch hint should list registered endpoints. "
         "next_steps=" + repr(result.next_steps)
     )
-
-
-# ---------------------------------------------------------------------------
-# Scenario 8: Session isolation under HTTP-style session IDs
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_scenario_8_session_isolation_with_distinct_ids(app_ctx):
-    """
-    Two FakeCtx instances with different session_ids maintain independent
-    client pools and registries. Session A touches ECB via per-call endpoint=;
-    session B stays on SPC. The pool additions on A must not leak into B.
-
-    Simulates the HTTP transport's per-Mcp-Session-Id model without spinning
-    up the HTTP server: the SessionManager is the same machinery either way.
-    """
-    from main_server import get_current_endpoint, list_dataflows
-
-    ctx_a = _FakeCtx(app_ctx, session_id="session-a")
-    ctx_b = _FakeCtx(app_ctx, session_id="session-b")
-
-    # Touch both sessions so they exist (reports the startup-time default)
-    ep_a0 = await get_current_endpoint(ctx=ctx_a)
-    ep_b0 = await get_current_endpoint(ctx=ctx_b)
-    assert ep_a0.key == "SPC"
-    assert ep_b0.key == "SPC"
-
-    # Session A warms ECB via per-call endpoint=
-    try:
-        await list_dataflows(endpoint="ECB", limit=2, ctx=ctx_a)
-    except (httpx.ConnectError, httpx.ReadTimeout, httpx.TimeoutException) as e:
-        pytest.skip("ECB unreachable: " + str(e))
-
-    # Both sessions still report the startup default (nothing mutates it)
-    assert (await get_current_endpoint(ctx=ctx_a)).key == "SPC"
-    assert (await get_current_endpoint(ctx=ctx_b)).key == "SPC"
-
-    # Session A's pool contains ECB; session B's does not (no leak)
-    session_a = app_ctx.get_session(ctx_a)
-    session_b = app_ctx.get_session(ctx_b)
-    assert "ECB" in session_a.clients
-    assert "ECB" not in session_b.clients, (
-        "Session B's client pool must not contain clients that session A "
-        "warmed; got " + str(sorted(session_b.clients.keys()))
-    )
-    assert session_a.clients is not session_b.clients
 
 
 # ---------------------------------------------------------------------------

@@ -20,22 +20,27 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import asyncio
 import logging
 import os
 import sys
-from typing import Any
+from typing import Annotated, Any
 
-from mcp.server.fastmcp import Context, FastMCP
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 # Import lifespan and context
 from app_context import AppContext, app_lifespan
+from code_mode import bind_tool, code_mode_enabled, code_mode_only, render_api
+from tool_call_middleware import ToolCallMiddleware, configure_usage_log
 
 # Import structured output models
 from models.schemas import (
     CodeChange,
     CodeInfo,
+    CodeModeResult,
     CodeOverlap,
     ComparisonSummary,
     ComponentInfo,
@@ -91,13 +96,12 @@ from resources.sdmx_resources import (
     get_sdmx_query_syntax_guide,
     list_known_agencies,
 )
+from app_context import GatewayState
 from sdmx_progressive_client import SDMXProgressiveClient
-from session_manager import SessionState
 
 # Logger - configured lazily in main() to avoid early writes
 logger = logging.getLogger(__name__)
 
-# Initialize FastMCP server with lifespan
 # Configure DNS rebinding protection — auto-detect Railway hostnames + manual override
 _extra_hosts: list[str] = []
 for env_key in ("MCP_ALLOWED_HOSTS", "RAILWAY_PUBLIC_DOMAIN", "RAILWAY_PRIVATE_DOMAIN"):
@@ -116,19 +120,38 @@ for h in _extra_hosts:
     _allowed_origins.append("https://" + h)
     _allowed_origins.append("https://" + h + ":*")
 
-mcp = FastMCP(
-    "SDMX Data Gateway",
-    lifespan=app_lifespan,
-    transport_security=TransportSecuritySettings(
-        enable_dns_rebinding_protection=True,
-        allowed_hosts=_allowed_hosts,
-        allowed_origins=_allowed_origins,
-    ),
+_TRANSPORT_SECURITY = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=_allowed_hosts,
+    allowed_origins=_allowed_origins,
 )
+
+mcp = MCPServer(
+    "sdmx-gateway",
+    title="SDMX Data Gateway",
+    instructions=(
+        "Progressive discovery of SDMX statistical data. Shortest workflow: "
+        "list_dataflows (find a dataflow) -> get_dataflow_structure with "
+        "include_availability=True (dimensions plus the codes and time range "
+        "that actually have data, in one call) -> probe_data_url with "
+        "dataflow_id + filters (confirms the query returns data and returns "
+        "the exact data_url to use, so build_data_url is only needed for other "
+        "formats or raw keys) -> suggest_nonempty_queries when the probe is "
+        "empty. get_dimension_codes gives code names when ids are not enough. "
+        "Every endpoint-scoped tool accepts endpoint='<KEY>' (see "
+        "list_available_endpoints) to target a provider for that call only; "
+        "omitted, the server default provider is used."
+    ),
+    lifespan=app_lifespan,
+    middleware=[ToolCallMiddleware()],
+)
+
+# Every tool is a read-only query against external statistics providers.
+_READ_ONLY_QUERY = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=True)
 
 
 # =============================================================================
-# Helper Functions for Session Management
+# Helper Functions for Client Resolution
 # =============================================================================
 
 
@@ -149,12 +172,11 @@ def _ad_hoc_default_client() -> SDMXProgressiveClient:
     )
 
 
-async def get_session_client(ctx: Context[Any, Any, Any] | None) -> SDMXProgressiveClient:
+async def get_session_client(ctx: Context[Any, Any] | None) -> SDMXProgressiveClient:
     """
-    Get the SDMX client for the current session from lifespan context.
+    Get the default-endpoint SDMX client from the lifespan context.
 
-    Multi-user deployments route through AppContext to get a per-session
-    pooled client. Callers without an AppContext (direct-call tests) get a
+    With an AppContext this is the process-wide pooled client. Callers without an AppContext (direct-call tests) get a
     fresh ad-hoc client bound to the startup-time SDMX_BASE_URL /
     SDMX_AGENCY_ID.
 
@@ -170,13 +192,13 @@ async def get_session_client(ctx: Context[Any, Any, Any] | None) -> SDMXProgress
     try:
         lifespan_ctx = ctx.request_context.lifespan_context
         if isinstance(lifespan_ctx, AppContext):
-            return await lifespan_ctx.get_client(ctx)
+            return await lifespan_ctx.get_client()
     except (AttributeError, TypeError):
         pass
     return _ad_hoc_default_client()
 
 
-def get_app_context(ctx: Context[Any, Any, Any] | None) -> AppContext | None:
+def get_app_context(ctx: Context[Any, Any] | None) -> AppContext | None:
     """
     Get the AppContext from the lifespan context.
 
@@ -199,7 +221,7 @@ def get_app_context(ctx: Context[Any, Any, Any] | None) -> AppContext | None:
 
 
 async def _resolve_client(
-    ctx: Context[Any, Any, Any] | None,
+    ctx: Context[Any, Any] | None,
     endpoint: str | None,
 ) -> tuple[SDMXProgressiveClient, str]:
     """
@@ -207,7 +229,7 @@ async def _resolve_client(
 
     Precedence:
       1. Explicit `endpoint` argument (validated against SDMX_ENDPOINTS).
-      2. Session default endpoint (set at session creation from env).
+      2. Process default endpoint (SDMX_ENDPOINT at startup).
       3. Falls back to an ad-hoc default client when no AppContext exists
          (direct-call tests only).
 
@@ -218,12 +240,12 @@ async def _resolve_client(
     app_ctx = get_app_context(ctx)
     if app_ctx is None:
         if endpoint is not None:
-            # Explicit endpoint with no session infrastructure = misconfig.
+            # Explicit endpoint with no AppContext = misconfig.
             # Surface it instead of silently routing to a startup default.
             raise ValueError(
                 "endpoint='" + endpoint + "' was requested but no AppContext "
                 "is available. Explicit endpoints require the server lifespan "
-                "to have initialised the SessionManager. If you are calling "
+                "to have initialised the GatewayState. If you are calling "
                 "a tool handler directly in a test, construct an AppContext "
                 "(see tests/integration/test_cross_endpoint_tools.py)."
             )
@@ -238,11 +260,11 @@ async def _resolve_client(
             fallback_ep = "SPC"
         return client, fallback_ep
 
-    session = app_ctx.get_session(ctx)
-    key = endpoint or session.default_endpoint_key
+    state = app_ctx.state
+    key = endpoint or state.default_endpoint_key
     if not key:
         raise ValueError(
-            "No endpoint specified and no session default is set. "
+            "No endpoint specified and no server default is set. "
             "Pass endpoint=<key> to the tool, or configure SDMX_ENDPOINT "
             "at server startup."
         )
@@ -251,12 +273,46 @@ async def _resolve_client(
             "Unknown endpoint '" + key + "'. Valid: "
             + ", ".join(SDMX_ENDPOINTS.keys())
         )
-    client = await session.get_or_create_client(key)
+    client = await state.get_or_create_client(key)
     return client, key
 
 
+def _data_url_refusal(data_url: str, client: SDMXProgressiveClient, ep_key: str) -> str | None:
+    """Why the gateway must not fetch ``data_url`` for endpoint ``ep_key``, or None when it may.
+
+    The gateway is public and fetches the URLs it is given, so a URL outside the
+    endpoint's origin would let callers reach arbitrary hosts (internal services,
+    cloud metadata). The check is a plain prefix match on ``scheme://host[:port]/``
+    rather than a URL parse, so parser differences ("@" in the authority, a host
+    suffix like ``.evil.com``) cannot slip another host past it.
+    """
+    from urllib.parse import urlsplit
+
+    from config import SDMX_ENDPOINTS
+
+    def origin(url: str) -> str:
+        parts = urlsplit(url)
+        return (parts.scheme + "://" + parts.netloc + "/").lower()
+
+    if data_url.lower().startswith(origin(client.base_url)):
+        return None
+    owner = next(
+        (key for key, cfg in SDMX_ENDPOINTS.items() if data_url.lower().startswith(origin(cfg["base_url"]))),
+        None,
+    )
+    if owner is not None:
+        return (
+            "Error: data_url belongs to endpoint " + owner + ", not " + ep_key
+            + ". Call again with endpoint='" + owner + "'."
+        )
+    return (
+        "Error: refused to fetch data_url: it must start with the " + ep_key
+        + " endpoint's address (" + origin(client.base_url) + ")."
+    )
+
+
 def _build_mismatch_hint(
-    session: SessionState,
+    state: GatewayState,
     resolved_endpoint: str,
     dataflow_id: str | None,
 ) -> str:
@@ -277,7 +333,7 @@ def _build_mismatch_hint(
     from config import SDMX_ENDPOINTS
 
     if dataflow_id is not None:
-        snapshot = session.snapshot_known_dataflows()
+        snapshot = state.snapshot_known_dataflows()
         known_elsewhere = [
             ep for ep, flows in snapshot.items()
             if ep != resolved_endpoint and dataflow_id in flows
@@ -315,7 +371,7 @@ def _build_mismatch_hint(
 
 
 def _register_dataflow_if_possible(
-    ctx: Context[Any, Any, Any] | None,
+    ctx: Context[Any, Any] | None,
     endpoint_key: str,
     dataflow_id: str | None,
 ) -> None:
@@ -325,7 +381,7 @@ def _register_dataflow_if_possible(
     app_ctx = get_app_context(ctx)
     if app_ctx is None:
         return
-    app_ctx.get_session(ctx).register_dataflow(endpoint_key, dataflow_id)
+    app_ctx.state.register_dataflow(endpoint_key, dataflow_id)
 
 
 _NOT_FOUND_SIGNALS = ("404", "not found", "no such", "unknown dataflow", "204")
@@ -333,7 +389,7 @@ _NOT_FOUND_SIGNALS = ("404", "not found", "no such", "unknown dataflow", "204")
 
 def _extend_with_pair_hints(
     bucket: list[str],
-    ctx: Context[Any, Any, Any] | None,
+    ctx: Context[Any, Any] | None,
     endpoint_a: str,
     dataflow_id_a: str | None,
     endpoint_b: str,
@@ -354,7 +410,7 @@ def _extend_with_pair_hints(
 
 
 def _maybe_mismatch_hint(
-    ctx: Context[Any, Any, Any] | None,
+    ctx: Context[Any, Any] | None,
     resolved_endpoint: str,
     dataflow_id: str | None,
     error_message: str,
@@ -363,10 +419,10 @@ def _maybe_mismatch_hint(
     Return a mismatch hint when an error looks like a wrong-endpoint mishap.
 
     Emits a hint in two cases:
-      1. The dataflow is registered on a different endpoint in this session
+      1. The dataflow is registered on a different endpoint
          (we can confidently point the caller at the right provider).
       2. The error message contains a not-found signal (404, "not found", etc.)
-         and we have session context — the generic hint is still useful.
+         and we have an AppContext — the generic hint is still useful.
 
     Returns None when no hint is warranted (network errors, auth failures,
     unknown dataflow never seen on any endpoint, etc.) to avoid misleading
@@ -377,8 +433,8 @@ def _maybe_mismatch_hint(
     app_ctx = get_app_context(ctx)
     if app_ctx is None:
         return None
-    session = app_ctx.get_session(ctx)
-    snapshot = session.snapshot_known_dataflows()
+    state = app_ctx.state
+    snapshot = state.snapshot_known_dataflows()
     known_elsewhere = any(
         ep != resolved_endpoint and dataflow_id in flows
         for ep, flows in snapshot.items()
@@ -386,7 +442,7 @@ def _maybe_mismatch_hint(
     low = (error_message or "").lower()
     looks_like_not_found = any(s in low for s in _NOT_FOUND_SIGNALS)
     if known_elsewhere or looks_like_not_found:
-        return _build_mismatch_hint(session, resolved_endpoint, dataflow_id)
+        return _build_mismatch_hint(state, resolved_endpoint, dataflow_id)
     return None
 
 
@@ -405,7 +461,7 @@ def _normalise_keywords_input(keywords: str | list[str] | None) -> list[str] | N
     return [keyword for keyword in keywords if keyword]
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def list_dataflows(
     keywords: str | list[str] | None = None,
     agency_id: str | None = None,
@@ -413,7 +469,7 @@ async def list_dataflows(
     offset: int = 0,
     endpoint: str | None = None,
     fresh: bool = False,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> DataflowListResult:
     """
     List available SDMX dataflows, optionally filtered by keywords.
@@ -427,11 +483,11 @@ async def list_dataflows(
 
     Args:
         keywords: Optional keyword string or list of keywords to filter dataflows
-        agency_id: The agency to query (uses session endpoint if not specified)
+        agency_id: The agency to query (uses the endpoint's agency if not specified)
         limit: Number of results to return (default: 10)
         offset: Number of results to skip for pagination (default: 0)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
         fresh: Bypass the module-level dataflow listing cache and force a
             live re-fetch from the provider. The fetch still refreshes the
@@ -495,9 +551,9 @@ async def list_dataflows(
 
     app_ctx = get_app_context(ctx)
     if app_ctx is not None:
-        session = app_ctx.get_session(ctx)
+        state = app_ctx.state
         for df in result.get("dataflows", []):
-            session.register_dataflow(ep_key, df["id"])
+            state.register_dataflow(ep_key, df["id"])
 
     pagination = PaginationInfo(
         has_more=result.get("pagination", {}).get("has_more", False),
@@ -531,12 +587,13 @@ async def list_dataflows(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_dataflow_structure(
     dataflow_id: str,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    include_availability: bool = False,
+    ctx: Context[Any, Any] | None = None,
 ) -> DataflowStructureResult:
     """
     Get detailed structure information for a specific dataflow.
@@ -546,10 +603,14 @@ async def get_dataflow_structure(
 
     Args:
         dataflow_id: The dataflow identifier
-        agency_id: The agency (uses session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
+        include_availability: Also return get_data_availability's answer for the
+            whole dataflow (the codes that actually have data in each dimension,
+            and the time range) in the `availability` field, saving a separate
+            call before building filters.
 
     Returns:
         Structured result with dataflow metadata and structure definition
@@ -559,7 +620,18 @@ async def get_dataflow_structure(
     client, ep_key = await _resolve_client(ctx, endpoint)
     agency_id = agency_id or client.agency_id
 
-    result = await get_structure_impl(client, dataflow_id, agency_id, ctx)
+    availability = None
+    if include_availability:
+        # Independent upstream requests: fetch them together, so the call costs
+        # the slower of the two rather than their sum.
+        result, availability = await asyncio.gather(
+            get_structure_impl(client, dataflow_id, agency_id, ctx),
+            get_data_availability(
+                dataflow_id=dataflow_id, agency_id=agency_id, endpoint=endpoint, ctx=ctx
+            ),
+        )
+    else:
+        result = await get_structure_impl(client, dataflow_id, agency_id, ctx)
 
     if "error" in result:
         # Return minimal structure on error
@@ -626,17 +698,18 @@ async def get_dataflow_structure(
         dataflow=dataflow,
         structure=structure,
         next_steps=result.get("next_steps", []),
+        availability=availability,
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_codelist(
     codelist_id: str,
     agency_id: str | None = None,
     version: str = "latest",
     search_term: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Get codes and values for a specific codelist.
@@ -646,11 +719,11 @@ async def get_codelist(
 
     Args:
         codelist_id: The codelist identifier
-        agency_id: The agency (uses session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         version: Version (default: "latest")
         search_term: Optional search term to filter codes
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -662,7 +735,7 @@ async def get_codelist(
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_dimension_codes(
     dataflow_id: str,
     dimension_id: str,
@@ -670,7 +743,7 @@ async def get_dimension_codes(
     offset: int = 0,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> DimensionCodesResult:
     """
     Get codes for a specific dimension of a dataflow.
@@ -683,9 +756,9 @@ async def get_dimension_codes(
         dimension_id: The dimension identifier
         limit: Maximum codes to return (default: 50)
         offset: Number of codes to skip for pagination (default: 0)
-        agency_id: The agency (uses session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -803,14 +876,14 @@ class CrossDataflowCodeUsageResult(BaseModel):
     api_calls_made: int = Field(description="Number of API calls made")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_code_usage(
     dataflow_id: str,
     codes: list[str] | None = None,
     dimension_id: str | None = None,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> CodeUsageResult:
     """
     Efficiently check if specific codes are actually used in a dataflow's data.
@@ -828,9 +901,9 @@ async def get_code_usage(
         dataflow_id: The dataflow to check
         codes: Optional list of specific codes to check. If empty, returns all used codes.
         dimension_id: Optional dimension to check. If empty, checks all dimensions.
-        agency_id: The agency (uses session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -997,13 +1070,13 @@ class TimeAvailabilityResult(BaseModel):
     api_calls_made: int = Field(default=1, description="Number of API calls made")
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def check_time_availability(
     dataflow_id: str,
     query_period: str,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> TimeAvailabilityResult:
     """
     Check whether a specific time period is likely to have data in a dataflow.
@@ -1025,9 +1098,9 @@ async def check_time_availability(
     Args:
         dataflow_id: The dataflow to check
         query_period: The period to check (e.g. "2010", "2010-Q1", "2010-01", "2010-W05")
-        agency_id: The agency (uses session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -1217,13 +1290,13 @@ async def check_time_availability(
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def find_code_usage_across_dataflows(
     code: str,
     dimension_id: str | None = None,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> CrossDataflowCodeUsageResult:
     """
     Discover all dataflows that have data for a given code.
@@ -1260,9 +1333,9 @@ async def find_code_usage_across_dataflows(
         dimension_id: Optional dimension to restrict search (e.g., "GEO_PICT").
             If provided, only matches in this dimension are returned.
             If omitted, all dimensions are searched.
-        agency_id: The agency (uses session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -1341,10 +1414,10 @@ async def find_code_usage_across_dataflows(
         constraints_searched = 0
         constraint_type_used = None
 
-        # Grab the session once so we can register each matched dataflow
+        # Grab the state once so we can register each matched dataflow
         # on the resolved endpoint without re-fetching per iteration.
         _app_ctx = get_app_context(ctx)
-        _session = _app_ctx.get_session(ctx) if _app_ctx is not None else None
+        _state = _app_ctx.state if _app_ctx is not None else None
 
         # Two passes: first Actual, then Allowed (if no Actual found)
         for target_type in ("Actual", "Allowed"):
@@ -1424,8 +1497,8 @@ async def find_code_usage_across_dataflows(
                             is_used=True,
                         )
                     )
-                    if _session is not None:
-                        _session.register_dataflow(ep_key, dataflow_id_val)
+                    if _state is not None:
+                        _state.register_dataflow(ep_key, dataflow_id_val)
 
             if found_any:
                 constraint_type_used = target_type
@@ -1730,13 +1803,13 @@ async def _fetch_constraint_info(
         return info, max(api_calls, 1)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def compare_dataflow_dimensions(
     dataflow_id_a: str,
     dataflow_id_b: str,
     endpoint_a: str | None = None,
     endpoint_b: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> DataflowDimensionComparisonResult:
     """
     Compare dimension structures across two dataflows to understand how they relate.
@@ -1753,7 +1826,7 @@ async def compare_dataflow_dimensions(
     - To check geographic, temporal, and dimensional overlap before writing queries.
 
     Supports cross-provider comparison (e.g., SPC vs IMF) by specifying endpoint_a/b.
-    When endpoints are omitted, uses the current session endpoint.
+    When endpoints are omitted, uses the server default endpoint.
 
     Args:
         dataflow_id_a: First dataflow identifier
@@ -1766,10 +1839,10 @@ async def compare_dataflow_dimensions(
         DataflowDimensionComparisonResult with dimension comparison, overlap stats,
         and join column recommendations
     """
-    # Default session endpoint for error-branch display when endpoint_a/b aren't provided
+    # Default endpoint for error-branch display when endpoint_a/b aren't provided
     app_ctx = get_app_context(ctx)
-    session_endpoint_key = (
-        app_ctx.get_session(ctx).default_endpoint_key if app_ctx is not None else "SPC"
+    default_ep = (
+        app_ctx.state.default_endpoint_key if app_ctx is not None else "SPC"
     )
     api_calls = 0
     try:
@@ -2129,15 +2202,15 @@ async def compare_dataflow_dimensions(
         interp = ["Error: " + str(e)]
         _extend_with_pair_hints(
             interp, ctx,
-            endpoint_a or session_endpoint_key, dataflow_id_a,
-            endpoint_b or session_endpoint_key, dataflow_id_b,
+            endpoint_a or default_ep, dataflow_id_a,
+            endpoint_b or default_ep, dataflow_id_b,
             str(e),
         )
         return DataflowDimensionComparisonResult(
             dataflow_a=dataflow_id_a,
             dataflow_b=dataflow_id_b,
-            endpoint_a=endpoint_a or session_endpoint_key,
-            endpoint_b=endpoint_b or session_endpoint_key,
+            endpoint_a=endpoint_a or default_ep,
+            endpoint_b=endpoint_b or default_ep,
             dimensions=[],
             interpretation=interp,
         )
@@ -2147,28 +2220,28 @@ async def compare_dataflow_dimensions(
         interp = ["Error: " + str(e)]
         _extend_with_pair_hints(
             interp, ctx,
-            endpoint_a or session_endpoint_key, dataflow_id_a,
-            endpoint_b or session_endpoint_key, dataflow_id_b,
+            endpoint_a or default_ep, dataflow_id_a,
+            endpoint_b or default_ep, dataflow_id_b,
             str(e),
         )
         return DataflowDimensionComparisonResult(
             dataflow_a=dataflow_id_a,
             dataflow_b=dataflow_id_b,
-            endpoint_a=endpoint_a or session_endpoint_key,
-            endpoint_b=endpoint_b or session_endpoint_key,
+            endpoint_a=endpoint_a or default_ep,
+            endpoint_b=endpoint_b or default_ep,
             dimensions=[],
             interpretation=interp,
             api_calls_made=api_calls,
         )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_data_availability(
     dataflow_id: str,
     filters: dict[str, str] | None = None,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> DataAvailabilityResult:
     """
     Get actual data availability for a dataflow or specific dimension combinations.
@@ -2181,7 +2254,7 @@ async def get_data_availability(
         filters: Optional dict of dimension=value pairs to check
         agency_id: The agency ID
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -2232,7 +2305,7 @@ async def get_data_availability(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def validate_query(
     dataflow_id: str,
     key: str | None = None,
@@ -2241,7 +2314,7 @@ async def validate_query(
     end_period: str | None = None,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> ValidationResult:
     """
     Validate SDMX query parameters before building the final URL.
@@ -2257,7 +2330,7 @@ async def validate_query(
         end_period: End of time range
         agency_id: The agency
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -2301,13 +2374,13 @@ async def validate_query(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def build_key(
     dataflow_id: str,
     filters: dict[str, str] | None = None,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> KeyBuildResult:
     """
     Build a properly formatted SDMX key from dimension values.
@@ -2321,9 +2394,9 @@ async def build_key(
     Args:
         dataflow_id: The dataflow identifier
         filters: Optional dict mapping dimension IDs to values
-        agency_id: The agency (uses session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -2364,7 +2437,7 @@ async def build_key(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def build_data_url(
     dataflow_id: str,
     key: str | None = None,
@@ -2374,7 +2447,7 @@ async def build_data_url(
     format_type: str = "csv",
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> DataUrlResult:
     """
     Generate final SDMX REST API URLs for data retrieval.
@@ -2389,9 +2462,9 @@ async def build_data_url(
         start_period: Start of time range (optional)
         end_period: End of time range (optional)
         format_type: Output format (csv, json, xml)
-        agency_id: The agency (uses session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -2454,7 +2527,7 @@ async def build_data_url(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def probe_data_url(
     data_url: str | None = None,
     dataflow_id: str | None = None,
@@ -2466,7 +2539,7 @@ async def probe_data_url(
     max_distinct_values_per_dimension: int = 10,
     timeout_ms: int = 10000,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> ProbeResult:
     """
     Probe an exact SDMX data query and return whether it contains data.
@@ -2474,7 +2547,10 @@ async def probe_data_url(
     This answers the question that validation and code-usage checks cannot:
     does this exact query return observations right now?
 
-    Accepts either a complete data URL or structured parameters.
+    Accepts either a complete data URL or structured parameters. With
+    dataflow_id + filters the URL is built exactly as build_data_url builds it
+    and returned as `data_url`, so one probe call replaces build_data_url
+    followed by probe_data_url.
     Uses lightweight probing (firstNObservations=1) to minimise payload.
 
     Args:
@@ -2483,7 +2559,7 @@ async def probe_data_url(
         filters: Dimension filters (alternative to data_url)
         start_period: Start time period
         end_period: End time period
-        agency_id: Owning agency when different from the session default.
+        agency_id: Owning agency when different from the endpoint default.
             Required for OECD sub-agency flows (e.g. pass "OECD.STI.STP"
             alongside dataflow_id="DSD_RDS_GERD@DF_GERD_SOF"). Only consulted
             when data_url is not provided; ignored when data_url is.
@@ -2491,25 +2567,47 @@ async def probe_data_url(
         max_distinct_values_per_dimension: Max distinct values per dimension summary
         timeout_ms: Probe timeout in milliseconds
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
-        Probe result with status, observation count, shape, and sample data
+        Probe result with status, observation count, shape, sample data, and
+        the exact data_url probed
     """
     from tools.probing_tools import probe_data_url as probe_impl
 
     client, ep_key = await _resolve_client(ctx, endpoint)
 
-    # Session-scope the probe cache (audit M1): one session's cached probe
-    # results must never surface on another session's probe call.
-    session_probe_cache = None
-    session_probe_cache_lock = None
+    if data_url is None and dataflow_id is not None:
+        # Same builder as the build_data_url tool, so the URL probed is the URL
+        # a client goes on to fetch.
+        built = await build_data_url(
+            dataflow_id=dataflow_id,
+            filters=filters,
+            start_period=start_period,
+            end_period=end_period,
+            agency_id=agency_id,
+            endpoint=endpoint,
+            ctx=ctx,
+        )
+        if not built.url:
+            return ProbeResult(status="error", notes=[built.usage])
+        data_url = built.url
+
+    if data_url is not None:
+        refusal = _data_url_refusal(data_url, client, ep_key)
+        if refusal:
+            return ProbeResult(status="error", notes=[refusal])
+
+    # The probe cache is process-wide: MCP 2026-07-28 has no sessions and
+    # probes only read public statistics, so a cached result is valid for
+    # every caller.
+    probe_cache = None
+    probe_cache_lock = None
     app_ctx = get_app_context(ctx)
     if app_ctx is not None:
-        session = app_ctx.get_session(ctx)
-        session_probe_cache = session.probe_cache
-        session_probe_cache_lock = session._state_lock
+        probe_cache = app_ctx.state.probe_cache
+        probe_cache_lock = app_ctx.state.lock
 
     result = await probe_impl(
         client=client,
@@ -2522,8 +2620,8 @@ async def probe_data_url(
         sample_limit=sample_observations_limit,
         max_distinct_per_dim=max_distinct_values_per_dimension,
         timeout_ms=timeout_ms,
-        probe_cache=session_probe_cache,
-        probe_cache_lock=session_probe_cache_lock,
+        probe_cache=probe_cache,
+        probe_cache_lock=probe_cache_lock,
     )
 
     dim_summaries: dict[str, DimensionSummary] = {}
@@ -2543,6 +2641,18 @@ async def probe_data_url(
 
     status = result.get("status", "error")
     notes = list(result.get("notes", []))
+    attributes = result.get("attributes", {})
+    unit_mult = attributes.get("UNIT_MULT", [])
+    if len(unit_mult) == 1 and unit_mult[0] not in ("0", ""):
+        notes.append(
+            "Values are scaled: UNIT_MULT=" + unit_mult[0] + " means each value is in units of 10^"
+            + unit_mult[0] + "; multiply by that for the full amount."
+        )
+    elif len(unit_mult) > 1:
+        notes.append(
+            "UNIT_MULT differs across the probed rows (" + ", ".join(unit_mult)
+            + "): values in this query are on different scales; filter so one scale remains."
+        )
     if status == "nonempty":
         _register_dataflow_if_possible(ctx, ep_key, dataflow_id)
     else:
@@ -2559,15 +2669,17 @@ async def probe_data_url(
         series_count=result.get("series_count", 0),
         time_period_count=result.get("time_period_count", 0),
         dimensions=dim_summaries,
+        attributes=attributes,
         has_time_dimension=result.get("has_time_dimension", False),
         geo_dimension_id=result.get("geo_dimension_id"),
         sample_observations=sample_obs,
         query_fingerprint=result.get("query_fingerprint", ""),
+        data_url=data_url,
         notes=notes,
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def suggest_nonempty_queries(
     data_url: str,
     relax_dimensions: list[str] | None = None,
@@ -2576,7 +2688,7 @@ async def suggest_nonempty_queries(
     strategy: str = "least_change",
     intent_hint: str = "generic",
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> SuggestionResult:
     """
     Suggest nearby non-empty SDMX queries when the original returns no data.
@@ -2593,7 +2705,7 @@ async def suggest_nonempty_queries(
         strategy: Recovery strategy (currently only least_change)
         intent_hint: One of generic, kpi, timeseries, ranking, map
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -2602,6 +2714,10 @@ async def suggest_nonempty_queries(
     from tools.probing_tools import suggest_nonempty_queries as suggest_impl
 
     client, ep_key = await _resolve_client(ctx, endpoint)
+
+    refusal = _data_url_refusal(data_url, client, ep_key)
+    if refusal:
+        return SuggestionResult(original_status="error", notes=[refusal])
 
     result = await suggest_impl(
         client=client,
@@ -2642,13 +2758,13 @@ async def suggest_nonempty_queries(
 # =============================================================================
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_reference_metadata(
     dataflow_id: str,
     key: str | None = None,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> ReferenceMetadataResult:
     """
     Get reference metadata for a dataflow: source, methodology, licence, caveats.
@@ -2665,9 +2781,9 @@ async def get_reference_metadata(
         key: Optional dimension key to narrow the query. Strongly recommended
             for large dataflows: SPC's DF_SDG is 5.37 MB unfiltered and 5.6 KB
             with a partial key.
-        agency_id: The agency (uses the session endpoint if not specified)
+        agency_id: The agency (uses the endpoint's agency if not specified)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
         ctx: MCP context
 
@@ -2713,14 +2829,14 @@ async def get_reference_metadata(
     })
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_metadata_attribute(
     dataflow_id: str,
     attribute_id: str,
     key: str | None = None,
     agency_id: str | None = None,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> MetadataAttributeValuesResult:
     """Get every value of one reference metadata attribute, with the slice each applies to.
 
@@ -2877,7 +2993,7 @@ def _generate_mermaid_diagram(
     return "\n".join(lines)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_structure_diagram(
     structure_type: str,
     structure_id: str,
@@ -2886,7 +3002,7 @@ async def get_structure_diagram(
     direction: str = "both",
     show_versions: bool = False,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> StructureDiagramResult:
     """
     Generate an SDMX-aware Mermaid diagram for any structural artifact.
@@ -2926,7 +3042,7 @@ async def get_structure_diagram(
             - "both": Show both directions (default)
         show_versions: If True, display version numbers on each node
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -3128,7 +3244,7 @@ async def _generate_dsd_hierarchy_diagram(
     agency: str,
     version: str,
     show_versions: bool,
-    ctx: Context[Any, Any, Any] | None,
+    ctx: Context[Any, Any] | None,
 ) -> StructureDiagramResult:
     """
     Generate full SDMX hierarchy diagram for a DSD.
@@ -3630,7 +3746,7 @@ async def _generate_dataflow_hierarchy_diagram(
     dataflow_id: str,
     agency: str,
     show_versions: bool,
-    ctx: Context[Any, Any, Any] | None,
+    ctx: Context[Any, Any] | None,
 ) -> StructureDiagramResult:
     """
     Generate full SDMX hierarchy diagram for a dataflow.
@@ -4506,7 +4622,7 @@ async def _compare_codelists(
     version_b: str,
     agency: str,
     show_diagram: bool,
-    ctx: Context[Any, Any, Any] | None,
+    ctx: Context[Any, Any] | None,
 ) -> StructureComparisonResult:
     """Compare two codelists by their codes."""
     api_calls = 0
@@ -4740,7 +4856,7 @@ async def _compare_codelists(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def compare_structures(
     structure_type: str,
     structure_id_a: str,
@@ -4750,7 +4866,7 @@ async def compare_structures(
     agency_id: str | None = None,
     show_diagram: bool = True,
     endpoint: str | None = None,
-    ctx: Context[Any, Any, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
 ) -> StructureComparisonResult:
     """
     Compare two SDMX structures to identify differences.
@@ -4784,7 +4900,7 @@ async def compare_structures(
         agency_id: Agency ID (uses current endpoint's default if not specified)
         show_diagram: Generate a Mermaid diff diagram (default True)
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the session's
+            specific provider for this call only. Defaults to the server's
             current endpoint.
 
     Returns:
@@ -5111,25 +5227,24 @@ async def compare_structures(
 # =============================================================================
 
 
-@mcp.tool()
-async def get_current_endpoint(ctx: Context[Any, Any, Any] | None = None) -> EndpointInfo:
+@mcp.tool(annotations=_READ_ONLY_QUERY)
+async def get_current_endpoint(ctx: Context[Any, Any] | None = None) -> EndpointInfo:
     """
     Get information about the currently active SDMX data source.
 
     Shows which statistical organization's API is being used (e.g., Pacific Data,
     European Central Bank, UNICEF).
 
-    In multi-user deployments, this returns the endpoint for the current session.
+    This is the server's default provider, used when a tool call omits
+    endpoint=.
 
     Returns:
         Current endpoint name, URL, agency ID, and description
     """
-    # Get session-specific endpoint info
     app_ctx = get_app_context(ctx)
 
     if app_ctx is not None:
-        # Use session-specific endpoint
-        endpoint_info = app_ctx.get_endpoint_info(ctx)
+        endpoint_info = app_ctx.get_endpoint_info()
         return EndpointInfo(
             key=endpoint_info.get("key"),
             name=endpoint_info.get("name", "Unknown"),
@@ -5156,32 +5271,28 @@ async def get_current_endpoint(ctx: Context[Any, Any, Any] | None = None) -> End
     )
 
 
-@mcp.tool()
-async def list_available_endpoints(ctx: Context[Any, Any, Any] | None = None) -> EndpointListResult:
+@mcp.tool(annotations=_READ_ONLY_QUERY)
+async def list_available_endpoints(ctx: Context[Any, Any] | None = None) -> EndpointListResult:
     """
     List all available SDMX data sources that can be switched to.
 
     Shows all configured statistical data providers (e.g., SPC, ECB, UNICEF)
-    and indicates which one is currently active for your session.
+    and indicates which one is the server default.
 
     You don't need to switch endpoints to compare data across providers.
     Use compare_dataflow_dimensions(df_a, df_b, endpoint_a="SPC", endpoint_b="ECB")
     to directly compare dataflows from different providers.
-
-    In multi-user deployments, the current endpoint is session-specific.
 
     Returns:
         List of available endpoints with their descriptions and status
     """
     from config import SDMX_ENDPOINTS
 
-    # Get session-specific current endpoint
     app_ctx = get_app_context(ctx)
     current_key = None
 
     if app_ctx is not None:
-        session = app_ctx.get_session(ctx)
-        current_key = session.default_endpoint_key
+        current_key = app_ctx.state.default_endpoint_key
     else:
         # Fallback to global config
         from config import get_current_config
@@ -5212,11 +5323,80 @@ async def list_available_endpoints(ctx: Context[Any, Any, Any] | None = None) ->
         endpoints=endpoints,
         note=(
             "Endpoints are selected per-call. Pass endpoint='<KEY>' to any "
-            "endpoint-scoped tool to target a provider other than the session "
-            "default. The session default is set once at startup from the "
+            "endpoint-scoped tool to target a provider other than the server "
+            "default. The server default is set once at startup from the "
             "SDMX_ENDPOINT env var and is not mutable at runtime."
         ),
     )
+
+# =============================================================================
+# Code mode (experimental; registered only when SDMX_CODE_MODE=1)
+# =============================================================================
+
+# Every query tool, callable from run_sdmx_script as `sdmx.<name>`.
+CODE_MODE_TOOLS = {
+    fn.__name__: fn
+    for fn in (
+        list_dataflows,
+        get_dataflow_structure,
+        get_codelist,
+        get_dimension_codes,
+        get_code_usage,
+        check_time_availability,
+        find_code_usage_across_dataflows,
+        compare_dataflow_dimensions,
+        get_data_availability,
+        validate_query,
+        build_key,
+        build_data_url,
+        probe_data_url,
+        suggest_nonempty_queries,
+        get_reference_metadata,
+        get_metadata_attribute,
+        get_structure_diagram,
+        compare_structures,
+        get_current_endpoint,
+        list_available_endpoints,
+    )
+}
+
+if code_mode_enabled():
+
+    @mcp.tool(
+        annotations=_READ_ONLY_QUERY,
+        description=(
+            "Run a short sandboxed Python script that calls this gateway's query tools as "
+            "async functions and returns one combined result. Use it to chain dependent "
+            "steps (structure -> codes -> URL -> probe) or fan out independent ones with "
+            "asyncio.gather in a single call, instead of one tool call per step.\n\n"
+            + render_api({name: bind_tool(fn, None) for name, fn in CODE_MODE_TOOLS.items()})
+        ),
+    )
+    async def run_sdmx_script(
+        code: Annotated[
+            str,
+            Field(description="Python source; its last expression is the returned result."),
+        ],
+        ctx: Context[Any, Any] | None = None,
+    ) -> CodeModeResult:
+        app_ctx = get_app_context(ctx)
+        runner = app_ctx.code_mode if app_ctx is not None else None
+        if runner is None:
+            return CodeModeResult(
+                status="error",
+                error="Code mode runner is not running: the server lifespan did not start it.",
+                duration_ms=0.0,
+                next_step="Error: code mode is unavailable on this server; use the individual tools.",
+            )
+        functions = {name: bind_tool(fn, ctx) for name, fn in CODE_MODE_TOOLS.items()}
+        return await runner.run(code, functions)
+
+    if code_mode_only():
+        # The query tools stay callable inside the sandbox as sdmx.<name>; only
+        # their separate listings go, which is where most tools/list tokens are.
+        for _name in CODE_MODE_TOOLS:
+            mcp.remove_tool(_name)
+
 
 # =============================================================================
 # Resources
@@ -5301,6 +5481,7 @@ def main():
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         stream=sys.stderr,
     )
+    configure_usage_log()
 
     parser = argparse.ArgumentParser(
         description="SDMX MCP Gateway - Progressive discovery tools for SDMX statistical data"
@@ -5350,17 +5531,15 @@ def main():
     if args.transport == "stdio":
         mcp.run(transport="stdio")
     elif args.transport in ("http", "streamable-http"):
-        transport = "streamable-http"
-        mcp.settings.host = args.host
-        mcp.settings.port = args.port
-        mcp.settings.stateless_http = args.stateless
-        mcp.settings.json_response = args.json_response
-        # Tell the session manager we're serving HTTP so missing
-        # Mcp-Session-Id falls back with a loud warning instead of silently.
-        from session_manager import mark_http_transport_active
-        mark_http_transport_active()
         logger.info("HTTP server listening on %s:%d", args.host, args.port)
-        mcp.run(transport=transport)
+        mcp.run(
+            transport="streamable-http",
+            host=args.host,
+            port=args.port,
+            stateless_http=args.stateless,
+            json_response=args.json_response,
+            transport_security=_TRANSPORT_SECURITY,
+        )
     else:
         # Default to stdio
         mcp.run()

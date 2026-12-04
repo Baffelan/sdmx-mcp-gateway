@@ -72,8 +72,8 @@ class TestSDMXProgressiveClient:
         assert client.base_url == "https://example.org/rest"  # Trailing slash removed
         assert client.agency_id == "AGENCY"
         assert client.session is None
-        assert client.version_cache == {}
-        assert client._cache == {}
+        assert len(client.version_cache) == 0
+        assert len(client._cache) == 0
 
     def test_init_with_defaults(self):
         """Test client initialization with default values."""
@@ -642,7 +642,7 @@ class TestDataflowCache:
 
     @pytest.mark.asyncio
     async def test_call_after_ttl_refetches(self, monkeypatch):
-        monkeypatch.setattr(sdmx_client_module, "DATAFLOW_CACHE_TTL_S", 0.01)
+        monkeypatch.setattr(sdmx_client_module._dataflow_cache, "ttl_s", 0.01)
 
         client = SDMXProgressiveClient(base_url="https://cache2.example/rest", agency_id="AG1")
         mock_http = self._patched_session(client, self._xml_response(1))
@@ -747,8 +747,8 @@ class TestDataflowCache:
         assert len(result) == 1
 
     def test_clear_dataflow_cache_empties_state(self):
-        sdmx_client_module._dataflow_cache[("x",)] = (0.0, [])
+        sdmx_client_module._dataflow_cache.put(("x",), [])
         sdmx_client_module._dataflow_cache_locks[("x",)] = asyncio.Lock()
         clear_dataflow_cache()
-        assert sdmx_client_module._dataflow_cache == {}
+        assert len(sdmx_client_module._dataflow_cache) == 0
         assert sdmx_client_module._dataflow_cache_locks == {}

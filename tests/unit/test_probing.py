@@ -313,6 +313,29 @@ class TestCsvParsing:
         assert shape["observation_count"] == 1
         assert shape["sample_observations"][0]["value"] is None
 
+    def test_attribute_columns_are_attributes_not_dimensions(self):
+        """SDMX-CSV attributes (after OBS_VALUE) must not count as dimensions or split series,
+        and UNIT_MULT must survive so callers know the scale (DF_IMTS amounts are thousands)."""
+        from tools.probing_tools import parse_csv_probe_response
+
+        csv_text = (
+            "STRUCTURE,STRUCTURE_ID,ACTION,FREQ,GEO_PICT,INDICATOR,TIME_PERIOD,OBS_VALUE,"
+            "UNIT_MEASURE,UNIT_MULT,OBS_STATUS,OBS_COMMENT\n"
+            "DATAFLOW,SPC:DF_IMTS(4.1),I,A,TV,AMT,2021,30212,USD,3,,first note\n"
+            "DATAFLOW,SPC:DF_IMTS(4.1),I,A,TV,AMT,2022,33708563,USD,3,,second note\n"
+            "DATAFLOW,SPC:DF_IMTS(4.1),I,A,FJ,AMT,2022,5100000,USD,3,E,\n"
+        )
+        shape = parse_csv_probe_response(csv_text)
+
+        assert list(shape["dimensions"]) == ["FREQ", "GEO_PICT", "INDICATOR", "TIME_PERIOD"]
+        assert shape["series_count"] == 2  # TV and FJ; differing comments are not new series
+        assert shape["attributes"] == {
+            "UNIT_MEASURE": ["USD"],
+            "UNIT_MULT": ["3"],
+            "OBS_STATUS": ["E"],
+            "OBS_COMMENT": ["first note", "second note"],
+        }
+
 
 class TestCandidateGeneration:
     """Test relaxation candidate generation."""

@@ -7,6 +7,7 @@ and query usefulness (the exact query returns observations).
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
@@ -15,7 +16,10 @@ import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
+import httpx
+
 from config import get_constraint_strategy
+from ttl_cache import TtlCache
 from utils import SDMX_NAMESPACES
 
 if TYPE_CHECKING:
@@ -161,8 +165,12 @@ def parse_csv_probe_response(
     Returns a dict with:
         observation_count, series_count, time_period_count,
         dimensions (id -> {distinct_count, sample_values}),
+        attributes (id -> distinct non-empty values, e.g. UNIT_MULT -> ["3"]),
         has_time_dimension, geo_dimension_id,
         sample_observations (list of {dimensions, value}).
+
+    SDMX-CSV puts the dimension columns (TIME_PERIOD last) before OBS_VALUE and
+    the attribute columns after it, so the position of OBS_VALUE separates them.
     """
     reader = csv.reader(io.StringIO(csv_text))
     try:
@@ -172,17 +180,20 @@ def parse_csv_probe_response(
 
     headers = [h.strip() for h in headers]
 
-    # Identify special columns
-    skip_cols = {"DATAFLOW", "OBS_VALUE", "OBS_STATUS", "OBS_FLAG",
-                 "CONF_STATUS", "DECIMALS", "UNIT_MULT", "COMMENT_OBS",
-                 "COMMENT_TS"}
+    # Bookkeeping columns before the dimensions (SDMX-CSV 1.0 and 2.0).
+    leading_cols = {"DATAFLOW", "STRUCTURE", "STRUCTURE_ID", "ACTION"}
     obs_value_idx = headers.index("OBS_VALUE") if "OBS_VALUE" in headers else None
 
-    # Find dimension columns (everything that isn't a skip col)
     dim_indices: list[tuple[int, str]] = []
-    for i, h in enumerate(headers):
-        if h not in skip_cols:
-            dim_indices.append((i, h))
+    attr_indices: list[tuple[int, str]] = []
+    if obs_value_idx is not None:
+        dim_indices = [(i, h) for i, h in enumerate(headers[:obs_value_idx]) if h not in leading_cols]
+        attr_indices = [(i, h) for i, h in enumerate(headers) if i > obs_value_idx]
+    else:
+        # No OBS_VALUE column: not standard SDMX-CSV, so fall back to a name list.
+        skip_cols = leading_cols | {"OBS_STATUS", "OBS_FLAG", "CONF_STATUS", "DECIMALS",
+                                    "UNIT_MULT", "COMMENT_OBS", "COMMENT_TS"}
+        dim_indices = [(i, h) for i, h in enumerate(headers) if h not in skip_cols]
 
     # Identify time and geo dimensions
     time_dim_id: str | None = None
@@ -197,6 +208,7 @@ def parse_csv_probe_response(
     # Sample sets are capped at max_distinct_per_dim; true counts tracked separately
     dim_values: dict[str, set[str]] = {h: set() for _, h in dim_indices}
     dim_true_counts: dict[str, int] = {h: 0 for _, h in dim_indices}
+    attr_values: dict[str, set[str]] = {h: set() for _, h in attr_indices}
     series_keys: set[tuple[str, ...]] = set()
     time_values: set[str] = set()
     sample_obs: list[dict[str, Any]] = []
@@ -225,6 +237,11 @@ def parse_csv_probe_response(
         if time_dim_id and time_dim_id in row_dims:
             time_values.add(row_dims[time_dim_id])
 
+        for idx, attr_id in attr_indices:
+            val = row[idx].strip() if idx < len(row) else ""
+            if val and len(attr_values[attr_id]) < max_distinct_per_dim:
+                attr_values[attr_id].add(val)
+
         # Sample observations
         if len(sample_obs) < sample_limit:
             obs_val: float | None = None
@@ -251,6 +268,7 @@ def parse_csv_probe_response(
         "series_count": len(series_keys),
         "time_period_count": len(time_values),
         "dimensions": dimensions,
+        "attributes": {attr_id: sorted(vals) for attr_id, vals in attr_values.items() if vals},
         "has_time_dimension": time_dim_id is not None,
         "geo_dimension_id": geo_dim_id,
         "sample_observations": sample_obs,
@@ -264,19 +282,29 @@ def _empty_shape() -> dict[str, Any]:
         "series_count": 0,
         "time_period_count": 0,
         "dimensions": {},
+        "attributes": {},
         "has_time_dimension": False,
         "geo_dimension_id": None,
         "sample_observations": [],
     }
 
 
-# Legacy module-level probe cache. This is a **fallback** for callers that
-# don't pass an explicit probe_cache; session-scoped callers (the MCP
-# handler in main_server) now pass their SessionState.probe_cache so one
-# session's probe results never leak to another. The module-level cache
-# stays for tests and direct-call paths.
-_probe_cache: dict[str, dict[str, Any]] = {}
-_PROBE_CACHE_MAX = 1000
+PROBE_CACHE_MAX_ENTRIES = 1000
+
+ProbeCache = TtlCache[str, dict[str, Any]]
+
+
+def new_probe_cache() -> ProbeCache:
+    """A probe-result cache: bounded, and expiring like every provider-answer cache."""
+    return TtlCache(max_entries=PROBE_CACHE_MAX_ENTRIES)
+
+
+# Module-level probe cache: the fallback for callers that don't pass an
+# explicit probe_cache (tests and direct-call paths). The MCP handler in
+# main_server passes GatewayState.probe_cache, which is process-wide: MCP
+# 2026-07-28 has no sessions, and probes only read public statistics, so a
+# cached result is valid for every caller until it expires.
+_probe_cache: ProbeCache = new_probe_cache()
 
 
 async def probe_data_url(
@@ -290,7 +318,7 @@ async def probe_data_url(
     sample_limit: int = 5,
     max_distinct_per_dim: int = 10,
     timeout_ms: int = 10000,
-    probe_cache: dict[str, dict[str, Any]] | None = None,
+    probe_cache: ProbeCache | None = None,
     probe_cache_lock: Any | None = None,
 ) -> dict[str, Any]:
     """Probe an exact SDMX query and return shape metadata.
@@ -302,15 +330,13 @@ async def probe_data_url(
     Args:
         agency_id: Owning agency for the dataflow (e.g. OECD sub-agencies like
             "OECD.STI.STP"). Only consulted when data_url is None and the URL
-            is built from structured input. Defaults to the client's session
+            is built from structured input. Defaults to the client's default
             agency, which is wrong for OECD flows owned by sub-agencies.
-        probe_cache: Optional explicit cache dict. Session-scoped callers
-            should pass their SessionState.probe_cache so results never
-            leak across sessions (audit M1). Defaults to the legacy
-            module-level cache, preserving behaviour for tests and
-            direct-call paths.
+        probe_cache: Optional explicit cache dict. The MCP handler passes
+            the process-wide GatewayState.probe_cache. Defaults to the
+            module-level cache, for tests and direct-call paths.
         probe_cache_lock: Optional lock guarding probe_cache. Callers
-            threading the SessionState should pass state._state_lock
+            passing GatewayState.probe_cache should pass state.lock
             here; then every cache read/write is serialised. Safe to
             leave None (legacy callers don't bother).
 
@@ -343,10 +369,23 @@ async def probe_data_url(
     if cached is not None:
         return cached
 
-    availability = await _preflight_with_availableconstraint(
-        client=client,
-        data_url=data_url,
-        timeout_ms=timeout_ms,
+    # The exact availability check and the one-observation data request are
+    # independent, so they run together: a probe costs the slower of the two,
+    # not their sum. availableconstraint is often the slow one (about 2 s on
+    # SPC .Stat for a partial key), and an empty answer from it still wins.
+    availability, shape = await asyncio.gather(
+        _preflight_with_availableconstraint(
+            client=client,
+            data_url=data_url,
+            timeout_ms=timeout_ms,
+        ),
+        _probe_via_csv(
+            client=client,
+            data_url=data_url,
+            sample_limit=sample_limit,
+            max_distinct_per_dim=max_distinct_per_dim,
+            timeout_ms=timeout_ms,
+        ),
     )
     if availability is not None and availability["status"] == "empty":
         result = _empty_shape()
@@ -357,23 +396,26 @@ async def probe_data_url(
         _cache_put(cache, cache_key, result, probe_cache_lock)
         return result
 
-    shape = await _probe_via_csv(
-        client=client,
-        data_url=data_url,
-        sample_limit=sample_limit,
-        max_distinct_per_dim=max_distinct_per_dim,
-        timeout_ms=timeout_ms,
-    )
-
     if shape["status"] == "error":
         shape["query_fingerprint"] = fingerprint
         return shape
 
     if availability is not None and availability.get("observation_count") is not None:
-        shape["observation_count"] = availability["observation_count"]
+        observation_count = availability["observation_count"]
+        shape["observation_count"] = observation_count
+        # The CSV probe returns one observation per series, so its series_count
+        # is exact but its time_period_count is not. A series has at most one
+        # observation per period, so observations / series periods is a floor:
+        # exact for one series or a balanced panel.
+        series_count = shape["series_count"]
+        if shape["has_time_dimension"] and series_count > 0:
+            shape["time_period_count"] = max(
+                shape["time_period_count"], -(-observation_count // series_count)
+            )
         shape["notes"].append(
-            "Observation count sourced from exact availableconstraint; "
-            "CSV probe used for sample shape only."
+            "Observation count from the exact availableconstraint; time_period_count "
+            "is observations per series (exact for one series or a balanced panel). "
+            "The CSV probe fetched one observation per series, for sample shape only."
         )
 
     shape["query_fingerprint"] = fingerprint
@@ -449,8 +491,8 @@ def _make_probe_cache_key(
 def _maybe_lock(lock: Any | None):
     """Context manager that locks if non-None, else no-ops.
 
-    Session-scoped callers pass a threading.Lock guarding their
-    SessionState.probe_cache; module-cache callers pass None.
+    GatewayState callers pass the threading.Lock guarding their
+    probe_cache; module-cache callers pass None.
     """
     import contextlib
 
@@ -460,18 +502,14 @@ def _maybe_lock(lock: Any | None):
 
 
 def _cache_put(
-    cache: dict[str, dict[str, Any]],
+    cache: ProbeCache,
     cache_key: str,
     result: dict[str, Any],
     lock: Any | None,
 ) -> None:
-    """Store a probe result into `cache`, evicting oldest entries if full."""
+    """Store a probe result into `cache` (bounded and expiring, see TtlCache)."""
     with _maybe_lock(lock):
-        if len(cache) >= _PROBE_CACHE_MAX:
-            # Evict oldest entry (first key in insertion order — Python 3.7+)
-            oldest = next(iter(cache))
-            del cache[oldest]
-        cache[cache_key] = result
+        cache.put(cache_key, result)
 
 
 async def _build_url_from_parts(
@@ -875,11 +913,20 @@ async def suggest_nonempty_queries(
     version = flow_ref["version"]
 
     # Get dimension names from DSD
-    structure = await client.get_structure_summary(
-        dataflow_id=dataflow_id,
-        agency_id=agency_id,
-        version=version,
-    )
+    try:
+        structure = await client.get_structure_summary(
+            dataflow_id=dataflow_id,
+            agency_id=agency_id,
+            version=version,
+        )
+    except httpx.HTTPError as exc:
+        return {
+            "original_status": original_result["status"],
+            "original_query_fingerprint": fingerprint,
+            "suggestions": [],
+            "probes_used": probes_used,
+            "notes": ["Error: could not fetch the structure of " + dataflow_id + ": " + str(exc)[:200]],
+        }
 
     if structure is None:
         return {

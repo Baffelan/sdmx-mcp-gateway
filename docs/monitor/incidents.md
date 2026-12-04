@@ -4,6 +4,67 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-04T06:43Z - cycle 1585
+
+**Changed:** ECB `healthy` -> `provider_down` (new this cycle); ILO `healthy`
+-> `gateway_issue` -> `healthy` (flapped at cycle 1584, recovered by 1585).
+All other 10 endpoints read `healthy` throughout 1583-1585. `stale: false`,
+`gateway_up: true`, `drift: []`. The only contract change (`OECD
+encoding:structure_xml`, charset/version order flip) is the known cosmetic
+flip, verdict `ok`.
+
+### ECB: core-check `provider_down`, dataflow listing 503 on both paths
+
+**Cycle saw:** at cycle 1585, gateway metadata and direct metadata both
+failed with `503 Service Temporarily Unavailable` on
+`GET /service/dataflow/ECB/all/latest`. Direct data and direct json checks
+passed (`200`, sample observation `1.0827` for `2026-12-03`). All 12 ECB
+contract assertions for this cycle read `ok`, unlike the contract-only 503
+episodes at cycles 1575 and 1582 noted in the previous run's open items, so
+this is a different failure shape: a core-check failure, not a contract-axis
+one.
+**Live recheck (now, 2026-12-04T06:43Z):** `GET
+https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest` and
+`GET /service/datastructure/ECB` both answer `200` directly. ABS and ILO
+also answered `200` on the same recheck, ruling out a network problem on
+this routine's side. ECB has fully recovered.
+**Classification:** `provider_down` (metadata failed on both the gateway and
+direct paths) - provider-side, nothing to fix in gateway code.
+**History:** matches the shape of the cycle 1552 `provider_down` episode
+(closed, recovered by 1553) rather than the cycle 1581 `direct json: HTTP
+503` blip or the two contract-only 503 episodes (1575, 1582). This is the
+first core-check metadata-503 occurrence since 1552, about 33 cycles
+(roughly 2.75 days) later.
+**Recommended action:** none; already recovered. Keep treating ECB 503s as
+three distinct shapes (core metadata, core json, contract-only) until a
+pattern linking them emerges.
+**Could not determine:** whether this and the contract-only 503 episodes
+share a root cause on ECB's side, or are unrelated transient blips.
+
+### ILO: gateway-only 403 recurred for one cycle, already resolved
+
+**Cycle saw:** cycle 1584 showed `gateway metadata: Error: Client error '403
+Forbidden'` for `https://sdmx.ilo.org/rest/dataflow/ILO/all/latest` on the
+gateway path only; the direct path was unaffected (status derived as
+`gateway_issue`). Cycle 1585 is clean again (`healthy`, `failing: []`).
+**Live recheck:** not performed; the shape is already closed per
+`/api/history` and matches a known chronic pattern exactly.
+**Classification:** `gateway_issue` (direct path succeeded, gateway path
+failed) - the open item on file for this exact shape says it is **ours**,
+though it only reproduces intermittently and no root cause has been pinned
+down yet (likely origin-side rate limiting or WAF behaviour reacting
+differently to the gateway's request shape than to a browser-like direct
+request).
+**History:** same gateway-only 403 pattern as the prior occurrence at cycle
+1570 (recovered 1571), carried in the last run's open items. Re-opening that
+item: two occurrences now, 14 cycles (~28h) apart.
+**Recommended action:** none beyond continuing to watch; escalate if this
+shape recurs again within days, which would suggest a tightening rather
+than a one-off.
+**Could not determine:** the exact trigger on ILO's side; the gateway's
+request to `dataflow/ILO/all/latest` was not captured for diffing against a
+successful one.
+
 ## 2026-12-04T00:43Z - cycle 1582
 
 **Changed:** ESTAT `gateway_issue` -> `healthy` (closed); ECB `healthy` ->

@@ -4,6 +4,55 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-04T00:43Z - cycle 1582
+
+**Changed:** ESTAT `gateway_issue` -> `healthy` (closed); ECB `healthy` ->
+`degraded` -> `healthy` (flapped, recovered). All other 10 endpoints read
+`healthy` throughout. `stale: false`, `gateway_up: true`, `drift: []`.
+
+### ESTAT: chronic list_dataflows timeout closed within the usual window
+
+**Cycle saw:** the timeout open since cycle 1578 (reported last run as still
+present at 1579) cleared by cycle 1580 and stayed clear through 1581 and
+1582. Open since 1578, closed by 1580: 2 affected cycles, inside the usual
+1-3 cycle window noted in the open item, so no escalation.
+**Classification:** our own 60s call-deadline firing under provider load,
+same chronic pattern as before, not a new bug.
+**History:** matches the established pattern (prior occurrences 54-55,
+1524-1525, 1536-1537, 1540-1542, 1568-1569, 1578-1579).
+**Recommended action:** none; close this occurrence.
+**Could not determine:** nothing outstanding here.
+
+### ECB: second occurrence of the contract-only 503 episode, plus a one-cycle core-check blip
+
+**Cycle saw:** cycle 1581 showed a core-check-level `degraded` with `direct
+json: HTTP 503` (visible in `/api/history`). By cycle 1582 the core checks
+were clean again, but `/api/status` and `/api/contracts` for cycle 1582 show
+a contract-only `degraded`: 9 of 12 ECB contract assertions read `503`
+instead of their usual `200`/`404` (`auth:listing`,
+`constraint:availableconstraint`, `dialect:sdmx3`, `encoding:structure_xml`
+(skipped), `errors:missing_artefact`, `references:all/contentconstraint/
+descendants/parentsandsiblings`). `references:none` is not in the `changes`
+list as a was/now pair but reads `503` in the live rows too. This status is
+invisible in `/api/history`, which only tracks core checks (the standing
+monitor bug already on file).
+**Live recheck (now, 2026-12-04T00:43Z):** direct ECB endpoints all answer
+normally: data `200`, `availableconstraint` `404` (expected, ECB does not
+support it), `dataflow` `200`, `datastructure?references=all` `200`. Fully
+recovered.
+**Classification:** provider-side transient (ECB's own 503s), not a gateway
+bug; core checks were only affected for one cycle (1581) and have recovered.
+**History:** this is the second occurrence of the contract-only 503 shape
+already on file from cycle 1575 (recovered by 1576). Interval between the
+two occurrences is about 7 cycles (~14h). Not yet frequent enough to call a
+regular pattern, but worth tracking if a third occurrence appears soon.
+**Recommended action:** none now; re-open and escalate if this contract-only
+503 shape recurs again within the next few days.
+**Could not determine:** whether cycle 1581's core-check 503 and cycle
+1582's contract-only 503s share one root cause (e.g. a single ECB-side
+incident spanning roughly 2-4 hours) or are two unrelated blips; the monitor
+does not capture ECB-side cause, only observed HTTP status.
+
 ## 2026-12-03T18:43Z - cycle 1579
 
 **Changed:** ESTAT `healthy` -> `gateway_issue`, new occurrence of the

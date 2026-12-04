@@ -1,6 +1,13 @@
 .git
 .ruff_cache
-__pycache__
-*.pyc
+**/__pycache__
+**/*.pyc
 .pytest_cache
 .venv
+.env
+# Not part of the gateway: the monitor is its own service, docs hold the
+# monitor's incident logs, and the tests and agent skills are not run in the image.
+.claude
+docs
+monitor
+tests

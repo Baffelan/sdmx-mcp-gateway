@@ -8,6 +8,9 @@ A separate service, `monitor/`, is a FastAPI health monitor. It checks the deplo
 
 Both are deployed on Railway. The hosted gateway is `https://sdmx-mcp-gateway-production.up.railway.app/mcp`.
 
+- **Gateway deploys** come from pushes to `main` on `Baffelan/sdmx-mcp-gateway`, built with the root `Dockerfile`. The service's Watch Paths limit them to files that go into the image: `/*.py`, `/tools/**`, `/models/**`, `/prompts/**`, `/resources/**`, `/pyproject.toml`, `/uv.lock`, `/requirements.txt`, `/Dockerfile`, `/.dockerignore`, `/.python-version`. A new runtime file or directory must be added there, and must not be excluded by `.dockerignore` (which keeps `docs/`, `monitor/`, `tests/` and `.claude/` out of the image).
+- **The monitor service is not connected to the repo**: it is deployed by `railway up` from `monitor/`, so pushes never redeploy it.
+
 ## Architecture & Data Flow
 
 ```

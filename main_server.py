@@ -24,6 +24,8 @@ import asyncio
 import logging
 import os
 import sys
+import tomllib
+from pathlib import Path
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -126,9 +128,16 @@ _TRANSPORT_SECURITY = TransportSecuritySettings(
     allowed_origins=_allowed_origins,
 )
 
+# serverInfo.version, from pyproject.toml (shipped in the image; the project is
+# not installed as a package, so importlib.metadata cannot see it).
+_VERSION = tomllib.loads(Path(__file__).with_name("pyproject.toml").read_text())["project"][
+    "version"
+]
+
 mcp = MCPServer(
     "sdmx-gateway",
     title="SDMX Data Gateway",
+    version=_VERSION,
     instructions=(
         "Progressive discovery of SDMX statistical data. Shortest workflow: "
         "list_dataflows (find a dataflow) -> get_dataflow_structure with "

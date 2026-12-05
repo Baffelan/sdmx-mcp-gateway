@@ -4,6 +4,49 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-05T00:43Z - cycle 1594
+
+**Changed:** ILO `healthy` -> `gateway_issue`. All other 11 endpoints read
+`healthy`. `stale: false`, `gateway_up: true`, `drift: []`, no contract
+changes at cycle 1594 (`/api/contracts` `changes: []`; the only
+non-`ok` contract rows are the standing BIS/IMF `references:contentconstraint`
+`ignored` and the standing STATSNZ `auth:listing` `capability_appeared`,
+both already tracked in open items, not new).
+
+**Cycle saw:** `gateway data: probe status: error; HTTP 403 from provider.`
+on the `probe_data_url` check against
+`https://sdmx.ilo.org/rest/data/ILO,DF_GED_XLU1_SEX_HHT_CHL_RT/ITA.....?firstNObservations=1`.
+Direct path was clean: metadata 200, data 200 (119 observations, sample
+8.973 / 2011), json 200.
+**Live recheck:** `curl` against that same data URL, direct from this
+routine, returned `200` just now. ABS and other providers answered
+normally in the same window, so this is not a network problem on this
+routine's side. The gateway's own probe could not be rechecked from here:
+the gateway's host is outside this routine's network allowlist by design
+(it talks to the monitor and providers directly, never to the gateway).
+**Classification:** `gateway_issue` per the monitor's own derivation
+(direct path OK, gateway path failing) - formally "ours," but the shape
+(provider answers this routine directly, 403s only the gateway's request)
+points to provider-side blocking tied to the gateway's request pattern or
+egress IP rather than a bug in gateway code.
+**History:** third occurrence of this specific ILO gateway-only-403 shape.
+Prior occurrences: cycle 1570 and cycle 1584 (both `gateway metadata` 403
+on `/dataflow/ILO/all/latest`), each recovered by the next cycle. This one
+hit the `gateway data` check instead of `gateway metadata`, on a different
+URL, but the same signature: provider rejects the gateway specifically
+while answering direct requests. No flapping seen between 1591 (last run)
+and 1594 - this is a fresh single-cycle occurrence, not yet known to have
+recovered.
+**Recommended action:** watch the next cycle; if ILO reads `healthy`
+again it is consistent with the two prior occurrences and needs no code
+change. If it persists past one more cycle, treat as newly chronic and
+consider whether the gateway's ILO request headers or retry behaviour
+need to change.
+**Could not determine:** whether cycle 1594 has already recovered (this
+run only has the one cycle); whether the provider is blocking by IP,
+User-Agent, or request shape; whether this third occurrence closes the
+"no recurrence through 1591" open item or extends it.
+
 ## 2026-12-04T12:44Z - cycle 1588
 
 **Changed:** ECB `provider_down` (cycle 1585, already reported) ->

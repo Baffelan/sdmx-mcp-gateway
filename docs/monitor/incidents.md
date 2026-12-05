@@ -4,6 +4,42 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-05T06:43Z - cycle 1597
+
+**Changed:** ILO `gateway_issue` -> `healthy`. All 12 endpoints read
+`healthy` at cycle 1597. `stale: false`, `gateway_up: true`, `drift: []`.
+`/api/contracts` `changes: []` apart from OECD `encoding:structure_xml`
+flipping its header-parameter order (`version=2.1; charset=utf-8` ->
+`charset=utf-8; version=2.1`), verdict stays `ok` - this is the
+already-documented cosmetic flip, not new. No contract rows read `broken`
+or newly `capability_appeared`; STATSNZ `auth:listing` still reads
+`capability_appeared`, same as every run since cycle 60.
+
+**Cycle saw:** ILO's history series shows `gateway_issue` only at cycle
+1594 (the prior run's finding), back to `healthy` at 1595, 1596 and 1597.
+At cycle 1597 every ILO check (gateway metadata/data, direct
+metadata/data/json) and every ILO contract row reads `ok`.
+**Live recheck:** a direct `curl` to `https://sdmx.ilo.org/rest/dataflow/ILO/all/latest`
+from this routine got `403` from Cloudflare just now, while the monitor's
+own cycle-1597 direct check against ILO succeeded (`200`). This disagrees
+with the monitor's direct-path result, consistent with the already-tracked
+"ILO chronic Cloudflare/WAF-shaped 403" pattern, where the WAF's reaction
+varies by caller/egress rather than by a stable provider outage. Other
+providers were unaffected in the same window, so this routine's own network
+is not the explanation. Not treated as contradicting the monitor's healthy
+verdict, since the monitor checked ILO directly itself and passed.
+**Classification:** resolved. The gateway-only 403 from cycle 1594 did not
+recur at 1595-1597; ILO is back to `healthy` on both paths per the monitor.
+**History:** fourth occurrence of the ILO gateway-only-403 pattern overall
+(cycles 1570, 1584, 1594), and the third time it has cleared within one to
+few cycles rather than persisting. Not newly chronic.
+**Recommended action:** none. Continue treating a fresh occurrence as
+news; this one is closed.
+**Could not determine:** the root cause of why the ILO/Cloudflare WAF
+blocks the gateway's or this routine's requests on an intermittent basis
+(rate limiting vs. request-shape vs. egress-IP reputation). Not resolvable
+from outside ILO's infrastructure.
+
 ## 2026-12-05T00:43Z - cycle 1594
 
 **Changed:** ILO `healthy` -> `gateway_issue`. All other 11 endpoints read

@@ -4,6 +4,44 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-06T00:42Z - cycle 1606
+
+**Changed:** ILO `healthy` -> `degraded`. Direct metadata check failing
+(`HTTP 403`), gateway metadata and data checks still `ok`. Six ILO contract
+rows flipped to `broken`: `constraint:availableconstraint` (`was: 500, now:
+403`), `references:all`, `references:contentconstraint`,
+`references:descendants`, `references:parents`, `references:parentsandsiblings`
+(all `was: 200, now: 403`). All other 11 endpoints read `healthy`.
+`stale: false`, `gateway_up: true`, `drift: []`.
+
+**Cycle saw:** direct metadata: `HTTP 403` (2 attempts). Direct data and
+json checks both `ok` (`200`). Gateway metadata and data both `ok`. History
+shows cycles 1600-1605 all `healthy` with empty `failing`; 1606 is the only
+cycle showing this.
+**Live recheck:** moments later, a direct `curl` to
+`https://sdmx.ilo.org/rest/dataflow/ILO/DF_GED_XLU1_SEX_HHT_CHL_RT/latest`
+got `200`, and `?references=all` on the same URL also got `200` (matching
+the contract's expectation). `/availableconstraint/...` got `500`, which is
+the long-standing expected architectural shape, not a new fault. ECB and
+ABS direct requests both succeeded in the same window, so this routine's own
+network is not the explanation. The 403 had already cleared by the time of
+this recheck.
+**Classification:** provider-side, `degraded` (direct path only; gateway path
+unaffected throughout, so this is not a `gateway_issue`). Matches the
+already-documented "ILO chronic Cloudflare/WAF-shaped 403" pattern
+(direct-only, core-check level): prior occurrences at cycles 1486, 1510,
+1522, 1532, 1534, 1535-1537, 1546, 1565, with no recurrence through 1603.
+This is a fresh occurrence after that gap.
+**History:** new as of cycle 1606; healthy for at least the preceding 6
+cycles (1600-1605).
+**Recommended action:** none beyond watching; this shape has self-cleared
+within one to a few cycles every time before, and the live recheck already
+shows recovery. Re-open only if the pattern recurs again soon.
+**Could not determine:** whether this exact occurrence will read healthy
+again on the monitor's own next cycle (not checked here, since that would
+require waiting past this run); the live recheck is a proxy for that but
+does not fully stand in for it.
+
 ## 2026-12-05T06:43Z - cycle 1597
 
 **Changed:** ILO `gateway_issue` -> `healthy`. All 12 endpoints read

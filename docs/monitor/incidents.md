@@ -4,6 +4,37 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-06T06:42Z - cycle 1609
+
+**Changed:** ILO `degraded` -> `healthy`. This closes the cycle-1606 episode
+recorded below: direct metadata recovered from `HTTP 403` to `200`, and all
+six ILO contract rows that had flipped to `broken` (`constraint:availableconstraint`,
+`references:all/contentconstraint/descendants/parents/parentsandsiblings`)
+read `ok` again. All 12 endpoints read `healthy` at cycle 1609. `stale:
+false`, `gateway_up: true`, `drift: []`.
+
+**Cycle saw:** history shows ILO back to `healthy` by cycle 1607, and
+`healthy` through 1608 and 1609 (three consecutive clean cycles since the
+1606 episode). The current contracts matrix confirms every ILO assertion
+reads `ok` (the `availableconstraint` `500` and the `contentconstraint`
+`ignored` verdict are the long-standing architectural facts, not faults).
+**Live recheck:** not needed; three cycles of history plus the current
+contracts snapshot already agree ILO is clean.
+**Classification:** provider-side recovery, matching the pattern noted in
+the prior entry (self-clears within one to a few cycles).
+**History:** recovered as of cycle 1607; this is the third consecutive
+healthy cycle for ILO.
+**Recommended action:** none; close this occurrence. Continue treating any
+future fresh 403 on this shape as news per the standing pattern.
+**Could not determine:** nothing outstanding; both the gateway and direct
+paths, and the core checks and contracts, agree ILO is healthy.
+
+The only other change this cycle was the already-known, harmless
+`encoding:structure_xml` charset/version header-order flip on OECD
+(verdict stays `ok`), and the already-open, unchanged STATSNZ
+`auth:listing` `capability_appeared` (first seen cycle 60, still present,
+not re-reported since nothing about it changed).
+
 ## 2026-12-06T00:42Z - cycle 1606
 
 **Changed:** ILO `healthy` -> `degraded`. Direct metadata check failing

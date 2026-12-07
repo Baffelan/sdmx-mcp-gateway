@@ -4,6 +4,76 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-07T12:44Z - cycle 1624
+
+**Changed:** ECB `healthy` -> `degraded` (via `gateway_issue` at the
+intermediate cycle 1623). ILO `provider_down` -> `healthy` (resolved, as
+expected from the cycle-1621 entry). All other 10 endpoints `healthy`.
+`stale: false`, `gateway_up: true`, `drift: []`.
+
+### ECB: `healthy` -> `gateway_issue` (1623) -> `degraded` (1624)
+
+**Cycle saw:** at 1623, gateway metadata failed with `Server error '503
+Service Temporarily Unavailable'` fetching
+`/service/dataflow/ECB/all/latest`; everything else ok that cycle. At 1624,
+gateway metadata, gateway data, direct metadata and direct data all
+succeeded (gateway data took 28.8s, direct data 24.9s - both far above
+normal), but direct json failed with `HTTP 503`, and 9 of 12 contract
+assertions flipped to `503` (`was` mostly `200`, `references:contentconstraint`
+`was 200`, `constraint:availableconstraint` and `dialect:sdmx3` `was 404`).
+8 of those 9 read as `broken` (`constraint:availableconstraint`,
+`errors:missing_artefact`, every `references:*` variant); `auth:listing` and
+`dialect:sdmx3` read `ok` despite the 503 because a 503 still satisfies
+"expected: open" / "expected: 404" under the monitor's current rules -
+worth a second look in `monitor/derive.py`, but not something this routine
+changes.
+**Live recheck:** ~40 minutes after cycle 1624 (12:43-12:48Z), direct
+`GET /service/dataflow/ECB/all/latest`, a JSON data query, `/availableconstraint/EXR`
+and `?references=all` all returned `200` on the first try, and five repeat
+calls two seconds apart were all `200`. ECB had already fully recovered by
+the time of this recheck. Other providers (OECD, ILO) answered normally
+throughout, ruling out a network problem on this routine's end.
+**Classification:** provider-side transient (`degraded` at 1624,
+`gateway_issue` at 1623 only because the single gateway-metadata probe that
+cycle happened to land on a 503; the gateway code itself did nothing wrong).
+The abnormally high latencies on the checks that did succeed point to the
+ECB server being briefly overloaded and shedding some requests with 503
+while serving others slowly, rather than a change in ECB's API behaviour.
+**History:** new as of cycle 1623; healthy for at least the preceding 22
+cycles (1601-1622) in `/api/history`. The only prior ECB issue on record
+(cycle 1618, contract-only 503 on `availableconstraint`/`missing_artefact`,
+resolved by 1621) was narrower - this one also hit the direct json channel
+and gateway metadata, and is the first time `references:all`/`children`/
+`descendants`/`parents`/`parentsandsiblings`/`none`/`contentconstraint` have
+all flipped to `broken` together in the runs this routine has seen. ECB is
+explicitly "no longer a known failure" per the skill, so this is news
+rather than the old 406 pattern - it is also a different failure mode (503,
+not 406).
+**Recommended action:** none yet; it already cleared on its own within
+about an hour and matches ordinary provider-side overload rather than a
+lasting regression. Watch the next 1-2 cycles for recurrence before
+treating this as a new chronic shape.
+**Could not determine:** whether this was a one-off ECB-side incident or
+the start of a new intermittent pattern; only one cycle pair (1623-1624) is
+affected so far.
+
+### ILO: `provider_down` -> `healthy` (resolved)
+
+**Cycle saw:** all ILO checks and contracts `ok` at cycles 1622, 1623 and
+1624. Nothing for ILO appears in this cycle's `changes` array.
+**Live recheck:** direct `GET /rest/dataflow/ILO/all/latest` returned `200`
+at 12:44Z, consistent with the monitor's own data.
+**Classification:** provider-side transient, now resolved. This is the same
+all-checks-403 "full outage" shape already fully written up in the
+2026-12-07T06:43Z / cycle 1621 entry above, clearing within one cycle as
+that entry anticipated.
+**History:** resolved after exactly one cycle (unhealthy only at 1621),
+matching the pattern of every prior occurrence of this shape.
+**Recommended action:** none. Close this occurrence; the cycle-1621 entry's
+"treat the next occurrence as expected-chronic" guidance applied and held.
+**Could not determine:** nothing outstanding; this occurrence is fully
+closed.
+
 ## 2026-12-07T06:43Z - cycle 1621
 
 **Changed:** ILO escalated `degraded` -> `provider_down`. ECB recovered

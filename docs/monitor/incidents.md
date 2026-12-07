@@ -4,6 +4,64 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-07T06:43Z - cycle 1621
+
+**Changed:** ILO escalated `degraded` -> `provider_down`. ECB recovered
+`degraded` -> `healthy`. All other 10 endpoints `healthy`. `stale: false`,
+`gateway_up: true`, `drift: []`.
+
+### ILO: `degraded` -> `provider_down`
+
+**Cycle saw:** every ILO check failing with `403` at once - gateway metadata
+(`Client error '403 Forbidden'` fetching `/rest/dataflow/ILO/all/latest`),
+gateway data (`probe status: error; HTTP 403 from provider.`), and direct
+metadata, data and json all `HTTP 403`. Contracts confirm the same: 9 of 11
+ILO assertions flipped to `403`/`broken` this cycle, including
+`auth:listing` (`was 200, now 403`) and every `references:*` variant
+(`was 200, now 403`).
+**Live recheck:** ~41 minutes after the cycle, direct `GET
+/rest/dataflow/ILO/all/latest` returned `200`, and a direct data probe
+returned `404` (a normal "no such dataflow" response, not a block). The
+provider side has already cleared. Could not recheck the gateway path
+directly; its hostname is not on this routine's network allowlist. Other
+providers (ECB, OECD) answered normally from here, ruling out a network
+problem on this routine's end.
+**Classification:** provider-side (`provider_down`: metadata failed on both
+gateway and direct paths). Nothing to fix in our code.
+**History:** not new. Scanning 720 hours of `/api/history`, this exact
+all-checks-403 shape (`provider_down` with all five lines failing together)
+recurred roughly every 1-5 days through late November (cycles 1270, 1301,
+1306, 1318, 1330, 1344, 1363, 1390, 1450, 1474), each time clearing within
+one or two cycles. It then went quiet for 12 days (last seen cycle 1474, Nov
+25) while only lighter shapes recurred (the two chronic items already
+tracked in `open_items`: direct-only and gateway-only 403). Cycle 1621 is a
+fresh occurrence of the full-outage shape after that 12-day gap, not a new
+pattern.
+**Recommended action:** none. This matches ILO's known Cloudflare/WAF-shaped
+blocking behaviour and has always self-cleared within a cycle or two. Keep
+tracking recurrences of this specific full-outage shape in case the
+12-day-quiet baseline shifts.
+**Could not determine:** what triggers ILO's WAF to block the monitor's IP
+on this cadence, or why it escalated to the full-outage shape this time
+instead of the lighter shapes seen since cycle 1486.
+
+### ECB: `degraded` -> `healthy` (resolved)
+
+**Cycle saw:** all ECB checks and contract assertions `ok`. The
+`constraint:availableconstraint` / `errors:missing_artefact` 503s and the
+skipped `encoding:structure_xml` reported at cycle 1618 are gone from this
+cycle's `changes` array entirely - ECB has nothing in `changes` now.
+**Live recheck:** not needed; the condition already cleared per the
+monitor's own data and there is no new disagreement to chase.
+**Classification:** provider-side transient, now resolved. Confirms the
+cycle-1618 item was a short-lived 503 blip, not a lasting change to ECB's
+`/availableconstraint/` support.
+**History:** resolved after exactly one cycle (unhealthy only at 1618).
+**Recommended action:** close the cycle-1618 ECB open item. No code change
+needed.
+**Could not determine:** nothing outstanding; this entry closes the open
+item cleanly.
+
 ## 2026-12-07T00:44Z - cycle 1618
 
 **Changed:** two endpoints moved from `healthy` to `degraded` at cycle 1618.

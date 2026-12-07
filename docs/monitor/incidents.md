@@ -4,6 +4,86 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-07T18:45Z - cycle 1627
+
+**Changed:** ECB `degraded` -> `healthy` on the core-check axis, but the
+contract-check axis was still `broken` as of cycle 1627 and only cleared
+after that. All other 11 endpoints `healthy` throughout. `stale: false`,
+`gateway_up: true`, `drift: []`.
+
+Previous state for comparison came from branch `claude/sleepy-dijkstra-1odcgk`
+(last_cycle_id 1624), since that branch's commit was never merged into `main`
+(no PR exists for it) and this repository's own `main`-derived copy of this
+file and state only reaches cycle 1621. That branch's cycle-1623/1624 entry
+is reproduced and extended below because it never landed on `main`.
+
+### ECB: the 1623 episode was far longer than first assessed
+
+**What the prior (unmerged) run reported:** gateway metadata `503` at cycle
+1623, then direct json `503` plus 8 contract assertions broken at cycle
+1624, with a live recheck ~40 minutes after cycle 1624 showing 5/5 repeat
+direct calls at `200` and the episode called fully recovered.
+
+**What actually happened in between, from `/api/history` (hours=48):**
+
+| cycle | started_at (UTC) | core-check status | failing |
+| --- | --- | --- | --- |
+| 1623 | 10:01 | gateway_issue | gateway metadata 503 |
+| 1624 | 12:01 | degraded | direct json 503 |
+| 1625 | 14:01 | degraded | gateway metadata 503, gateway data probe error 503, direct json 503 |
+| 1626 | 16:01 | degraded | gateway metadata 503, direct json 503 |
+| 1627 | 18:01 | healthy (core checks only) | none |
+
+So the "40-minute recovery" the prior run saw was a lull inside a longer
+episode, not the end of it: ECB kept failing core checks for two more
+cycles (1625, 1626) after that recheck, roughly 4-6 more hours.
+
+**Cycle 1627 itself:** `/api/history` reports this cycle `healthy` because it
+only looks at the five core metadata/data/json checks, which all passed
+(gateway metadata 200-equivalent, gateway data returned an observation,
+direct metadata/data/json all HTTP 200). But `/api/status` and
+`/api/contracts` for the same cycle still show ECB `degraded`, with 9 of 12
+contract assertions `broken`, all returning HTTP 503: `constraint:availableconstraint`,
+`errors:missing_artefact`, and all seven `references:*` variants. This is
+the standing monitor bug already on record: `/api/history` computes status
+without contracts, so a contract-only degraded state is invisible there.
+
+**Live recheck** (2026-12-07T18:45Z, ~44 minutes after cycle 1627 started):
+queried the same URLs the contract checks use, directly against
+`https://data-api.ecb.europa.eu/service`:
+- `/dataflow/ECB/EXR/latest` (plain, core-check equivalent): one 503, then
+  5/5 clean 200s on retry a few seconds later.
+- `/availableconstraint/EXR/all/all/all`: 404 (matches ECB's expected
+  behaviour - no `/availableconstraint/` support), 3/3 consistent.
+- `/dataflow/ECB/NONEXISTENT_XYZ_2026/latest`: 404 (matches expected missing-artefact
+  behaviour), 3/3 consistent.
+- `/dataflow/ECB/EXR/latest?references=none&detail=allstubs` and
+  `?references=all&detail=allstubs`: 200, 3/3 consistent.
+
+All of ECB's behaviour is back to its documented contract. Other providers
+(checked via the monitor's own cycle 1627 results) stayed healthy throughout,
+which rules out a network problem on this routine's side.
+
+**Classification:** provider-side transient overload (matches the prior
+run's classification), just considerably longer-lived than that run could
+see: roughly 8 hours wall clock (10:01 to sometime between 18:02 and 18:45),
+not ~40 minutes.
+
+**History:** this is the same episode the unmerged 1odcgk-branch report
+opened, now closed. It remains the first ECB issue since the narrower
+cycle-1618 contract-only blip, and the first time this many `references:*`
+variants broke together for this long.
+
+**Recommended action:** none right now; fully recovered on live recheck.
+Worth remembering for next time: a single clean live recheck shortly after
+a cycle does not prove an ECB episode has ended, since this one relapsed
+for two more cycles after an apparently clean recheck. Prefer waiting for
+the next cycle's result before closing an ECB degraded episode.
+
+**Could not determine:** the exact minute ECB's provider-side issue
+cleared (only that it was between 18:02Z, when cycle 1627 finished with
+contracts still broken, and 18:45Z, when the live recheck was clean).
+
 ## 2026-12-07T06:43Z - cycle 1621
 
 **Changed:** ILO escalated `degraded` -> `provider_down`. ECB recovered

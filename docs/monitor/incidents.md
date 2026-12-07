@@ -4,6 +4,95 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-07T00:44Z - cycle 1618
+
+**Changed:** two endpoints moved from `healthy` to `degraded` at cycle 1618.
+All 10 other endpoints read `healthy`. `stale: false`, `gateway_up: true`,
+`drift: []`.
+
+### ECB: `healthy` -> `degraded` (contract-only; not visible in `/api/history`)
+
+**Cycle saw:** core checks all `ok` (gateway metadata/data, direct
+metadata/data/json all `200`/success). Three contract assertions broke:
+`constraint:availableconstraint` (`was: 404, now: 503`),
+`errors:missing_artefact` (`was: 404, now: 503`), and
+`encoding:structure_xml` fell to `skipped` (`503`, so encoding could not be
+judged). `auth:listing` and `dialect:sdmx3` also returned `503` this cycle
+but both still read verdict `ok` since their expected value tolerates it.
+**Live recheck:** matches, not transient. A direct `curl` just now to
+`/availableconstraint/EXR` got `503`, and `/dataflow/ECB/<nonexistent>/latest`
+(the missing-artefact check's path) also got `503`. The core data path
+(`/data/EXR/D.USD.EUR.SP00.A?lastNObservations=1`) still returns `200`.
+**Classification:** provider-side. ECB's core metadata/data paths are fine;
+only a subset of structure-ish sub-resources (`availableconstraint`, and
+whatever lookup backs the missing-artefact check) are answering `503`. This
+is not the gateway's fault - direct and gateway core checks both pass.
+**History:** new as of cycle 1618; ECB was healthy every cycle back through
+at least 1605 (36+ hours). Per the standing monitor bug (recorded below and
+in prior entries), a contract-only `degraded` state like this one never
+appears in `/api/history`'s per-cycle `status`/`failing` fields - only in
+`/api/status` and `/api/contracts`. Confirmed again this run: ECB's
+`/api/history` entries read `healthy`/`[]` straight through 1618.
+**Recommended action:** watch the next few cycles. If `availableconstraint`
+and the missing-artefact check stay on `503` rather than ECB's normal `404`,
+the "ECB does not support `/availableconstraint/`, 404 is expected"
+architectural fact needs updating to `503` as the new normal, or this is a
+transient ECB-side incident - can't yet tell which.
+**Could not determine:** whether this is a transient ECB service hiccup or
+a durable change in what ECB's structure service returns for these two
+specific lookups. Confirmed live only moments after the cycle, so it is not
+a one-shot blip that already cleared.
+
+### ILO: `healthy` -> `degraded`, data checks failing on both paths
+
+**Cycle saw:** `gateway data` failed (`probe status: error; HTTP 403 from
+provider.`); `direct data` failed (`ReadTimeout:`, no HTTP status). Gateway
+metadata, direct metadata, and direct json all `ok`. Contracts matrix shows
+only the long-standing `references:contentconstraint` `ignored` verdict
+(architectural fact, not new). This is a different shape from the prior
+ILO episodes recorded below: those hit the *metadata* check with `403` on
+one path at a time; this one hit *data* on both paths at once, with two
+different error kinds (403 vs timeout).
+**Live recheck:** both have already recovered. A direct `curl` to the exact
+failing URL (`/data/ILO,DF_GED_XLU1_SEX_HHT_CHL_RT/ITA.....?firstNObservations=1`)
+got `200` just now, and a direct metadata recheck also got `200`. The
+`gateway data` path could not be independently rechecked: the deployed
+gateway's own hostname is not on this routine's network allowlist (only the
+monitor and the providers are), so this run can only rely on what the cycle
+and the direct-path recheck show. ECB and ABS direct requests both
+succeeded in the same window, so this routine's own network is not the
+explanation for the ILO timeout.
+**Classification:** provider-side, matching the broad pattern of transient
+ILO blips recorded below (WAF/rate-limit-shaped 403s and timeouts that
+self-clear within one to a few cycles), though the exact failing checks
+(both data paths, one 403 + one timeout) have not been seen in this
+specific combination before.
+**History:** new as of cycle 1618; ILO was healthy every cycle back through
+at least 1605, aside from the unrelated single-cycle 403 at 1606 (already
+closed, recorded below).
+**Recommended action:** none yet; watch for recurrence. If this exact
+data-path shape (403 + timeout together) recurs, it is a new pattern
+distinct from the metadata-only 403 episodes already on file.
+**Could not determine:** whether `gateway data`'s `403` had already cleared
+by the time of this recheck (plausible, since `direct data` had) or is a
+distinct, still-open gateway-side symptom; this routine has no network path
+to the deployed gateway to check directly.
+
+### Also noted: ESTAT flapped and recovered between runs (cycle 1617)
+
+Not visible at cycle 1618 (ESTAT reads `healthy` there), but `/api/history`
+shows ESTAT went `healthy` -> `gateway_issue` -> `healthy` at cycle 1617,
+with `gateway metadata: Error:` as the only failing check - the chronic
+empty-message bug in `tools/sdmx_tools.py`'s bare `except Exception:
+str(e)` (recorded as closed, "no recurrence through 1615" in the prior
+state). This is a fresh recurrence of that already-known bug, now resolved
+again by 1618. The underlying code is still unfixed; the empty error
+message still means a real cause can't be read off this log. Reported once,
+already resolved, per the flapping rule.
+**Could not determine:** what the actual underlying exception was at
+cycle 1617, since the gateway's own bug discards that message before it
+reaches the monitor.
+
 ## 2026-12-06T06:42Z - cycle 1609
 
 **Changed:** ILO `degraded` -> `healthy`. This closes the cycle-1606 episode

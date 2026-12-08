@@ -4,6 +4,112 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-08T12:45Z - cycle 1636
+
+Previous state for comparison: `last_cycle_id` 1633, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-uj7q5i`, merged as #467): ECB
+`provider_down`, all other 11 endpoints `healthy`. Current cycle 1636,
+`stale: false`, `gateway_up: true`, `drift: []`, `/api/contracts`
+`changes: []`. One endpoint changed status at the compared cycles; one more
+flapped in an intermediate cycle and had already recovered.
+
+### ECB: `provider_down` -> `degraded` (contract-only 503s, core healthy)
+
+**Cycle saw:** at cycle 1636 all five core checks passed (gateway metadata,
+gateway data, direct metadata, direct data, direct json all `ok: true`,
+`200` where applicable). Separately, 9 of 12 contract-assertion checks read
+`503`: `constraint:availableconstraint`, `errors:missing_artefact`, and all
+seven `references:*` variants. This is the mirror image of cycle 1633, where
+the core checks failed and the contracts read `ok`.
+
+**Live recheck** (2026-12-08T12:44Z, ~43 min after cycle 1636 started)
+against `https://data-api.ecb.europa.eu/service/dataflow/ECB/EXR/latest`:
+first batch of 3 passes came back `200`, `503`, `503`; a second batch of 5
+passes a few seconds later came back `200` five times in a row.
+`availableconstraint` on the same dataflow returned `404`, the expected
+code when ECB is healthy. So the burst is confirmed live and intermittent,
+not a single stale data point: the provider is flipping between `200` and
+`503` on the same URL within seconds. Checked IMF and OECD directly in
+parallel; both answered normally (`200`), so the network this routine runs
+on is fine and the flapping is provider-side.
+
+**Classification:** `degraded` per the monitor's derivation (contract
+checks failing, core checks healthy). Provider-side; nothing to fix in our
+code. The `references:*` assertions could not independently detect
+"ignored" vs "deviates" this cycle because the `references=none` baseline
+request itself hit the same 503s, so their `deviates` verdict reflects the
+503, not a real behaviour change in what ECB returns when it does answer.
+
+**History:** this is the recurrence the previous run flagged as open:
+cycle 1633 (06:01) was a core-outage burst; the intermediate cycle 1635
+(10:01, visible only via `/api/history`, invisible to `/api/status`/
+`/api/contracts` once a newer cycle has run) showed a core-check failure too
+(`direct json: HTTP 503`); this cycle 1636 (12:01) shows a contract-only
+burst. Three troubled cycles across roughly 6 hours, each a slightly
+different shape. That is a shorter recurrence interval than the gap between
+the 1630 and 1633 episodes, so the pattern looks like it is continuing
+rather than closing. Not escalating further this run since every occurrence
+has stayed self-clearing within the same cycle's checks, but the shortening
+interval is worth carrying forward.
+
+**Recommended action:** keep watching; if the next run also shows ECB
+unhealthy on any axis, treat the interval as confirmed-shortening and
+consider that notify-worthy on its own, separate from the status label.
+
+**Could not determine:** whether this is one continuous overload episode
+with varying symptoms or three separate bursts, because `/api/contracts`
+only ever exposes the latest cycle and `/api/history` does not carry
+contract-check results at all (standing monitor bug, confirmed again this
+run).
+
+### ESTAT: `healthy` -> `gateway_issue` (cycle 1635) -> `healthy` (recovered)
+
+**Cycle saw:** at intermediate cycle 1635, `/api/history` records
+`gateway metadata: Error:` (the known chronic bug where a bare
+`except Exception` returns `str(e)`, which is empty for this error class)
+and `gateway data: probe status: error; Network or transport error —
+provider unreachable`. The failing list names only gateway-path checks, and
+the monitor's own classification for that cycle was `gateway_issue`
+(direct path unaffected), which this report adopts rather than
+recomputing. By cycle 1636 ESTAT is back to `healthy` with no failing
+checks.
+
+**Live recheck:** not performed; the monitor's own three-cycles-later view
+(1636) already shows full recovery, and the failure already resolved by
+the time this run started.
+
+**Classification:** `gateway_issue` - ours, not the provider's, per the
+monitor's own label. This is the chronic empty-`Error:` message bug
+(`tools/sdmx_tools.py`, bare `except Exception` returning `str(e)`)
+recurring; last recorded occurrence was cycle 1617, healthy for 18 cycles
+in between.
+
+**History:** second confirmed occurrence of this specific empty-message
+shape since it was first flagged (cycle 1617, then healthy through 1633,
+now cycle 1635). Not flapping in the sense of instability; this looks like
+an intermittent code-level bug that recurs under conditions we have not
+pinned down, given the gap is wide (18 cycles, about 36 hours) each time.
+
+**Recommended action:** still recommend logging `repr(e)` or
+`type(e).__name__` alongside the empty string in that bare-except path, so
+the next occurrence carries a diagnosable message instead of an empty one.
+This has not been done since the previous run flagged it.
+
+**Could not determine:** the root cause of the "Network or transport error"
+on the gateway data probe; no live recheck was possible since it had
+already cleared by the time this run started.
+
+### Other endpoints and housekeeping
+
+All other 9 endpoints (ABS, BIS, FBOS, ILO, IMF, OECD, SBS, SPC, UNICEF)
+stayed `healthy` through every cycle from 1634 to 1636, no flapping. ILO's
+flagged intensification watch (full-outage shape landing 18h apart at
+1621/1630) has not recurred again through 1636. STATSNZ's standing
+`auth:listing` `capability_appeared` is still present, unchanged, not
+re-reported. The previously flagged unmerged branch
+`claude/sleepy-dijkstra-1odcgk` is still unmerged on origin; only one other
+`claude/` branch exists besides this run's own, so no pruning signal yet.
+
 ## 2026-12-08T06:43Z - cycle 1633
 
 Previous state for comparison: `last_cycle_id` 1630, from this routine's own

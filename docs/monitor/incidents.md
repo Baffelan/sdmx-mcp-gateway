@@ -4,6 +4,109 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-08T00:45Z - cycle 1630
+
+Previous state for comparison: `last_cycle_id` 1627, all 12 endpoints
+`healthy`, from this routine's own prior run (branch
+`claude/sleepy-dijkstra-06c080`, merged). Current cycle 1630, `stale: false`,
+`gateway_up: true`, `drift: []`. Two endpoints changed; all other 10 stayed
+`healthy` throughout.
+
+### ECB: `healthy` -> `degraded` (contract axis only, cycle 1630)
+
+**Cycle saw:** core checks (metadata/data/json, both gateway and direct
+paths) all passed, so `/api/history` reports ECB `healthy` at 1630 (the
+standing monitor bug already on record). But `/api/contracts` shows 9 of 12
+assertions `broken` at cycle 1630, all returning HTTP 503: `auth:listing`
+(verdict `ok`, it is informational), `constraint:availableconstraint`,
+`errors:missing_artefact`, and all seven `references:*` variants, each
+flipping from its healthy value (200 or 404) straight to 503.
+
+**Live recheck** (2026-12-08T00:45Z, ~44 min after cycle 1630 started),
+3 repeated passes against `https://data-api.ecb.europa.eu/service` using the
+same URL shapes as the contract checks (plain `/dataflow/ECB/EXR/latest`,
+`/availableconstraint/EXR/all/all/all`, a nonexistent-flow lookup, and
+`references=none`/`references=all`): pass 1 was 5/5 clean (200/404/404/200/200,
+matching ECB's documented contract exactly); passes 2 and 3 were 5/5 `503`
+each. So the outage is real and still ongoing at recheck time, just
+intermittent rather than constant.
+
+**Classification:** `degraded`, provider-side transient overload. Same
+shape as the cycle-1623-1627 episode closed in the previous run's entry:
+ECB's own 503 bursts, not a gateway bug.
+
+**History:** new as of cycle 1630 (contract checks were all healthy at the
+most recent prior evaluation per the `changes` was/now pairs); core checks
+have stayed clean straight through, so `/api/history` alone would miss this
+entirely. This is now the second contract-only ECB degradation in four
+cycles' worth of elapsed time (the first closed by 1627), and the second
+instance generally of ECB 503 bursts since cycle 1620.
+
+**Recommended action:** watch the next cycle. The previous ECB episode
+looked recovered after a single clean live recheck and then relapsed for
+two more cycles, so do not close this on today's mixed recheck alone.
+
+**Could not determine:** whether this is a fresh overload episode or the
+tail of intermittent overload that never fully stopped after the 1623-1627
+episode (there was no contract check evidence for cycles 1628-1629 in what
+this routine can see, only the core-check `healthy` history).
+
+### ILO: `healthy` -> `provider_down` (full all-403 outage shape, cycle 1630)
+
+**Cycle saw:** all five core checks failing at once (gateway metadata 403,
+gateway data probe error 403, direct metadata/data/json all 403), plus
+`auth:listing` and 9 more contract assertions `broken`, also all 403. This
+is exactly the "full-outage all-403" shape recorded as chronic for ILO,
+last seen at cycle 1621 (2026-12-07T06:01Z).
+
+**Live recheck** (2026-12-08T00:45Z, ~44 min after cycle 1630 started),
+3 repeated passes against `https://sdmx.ilo.org/rest` covering plain
+dataflow listing (both `all/latest` and the specific flow),
+`references=none`/`references=all`, `/availableconstraint/`, and an
+SDMx-JSON data call: results were inconsistent request to request -
+200, 403, 500, and 400 all appeared on the *same* URL across the three
+passes - but pass 3 was a clean sweep of 403 on every single check,
+reproducing cycle 1630's full-outage shape live. The provider is still
+actively blocking at recheck time, just not uniformly.
+
+**Classification:** `provider_down` (metadata failing on both gateway and
+direct paths); this is the architecturally-known chronic shape, not a
+gateway bug.
+
+**History:** this exact shape previously recurred roughly every 1-5 days
+through late November, then went quiet for 12 days before cycle 1621. This
+occurrence is only **~18 hours** after cycle 1621 (06:01Z Dec 7 to 00:01Z
+Dec 8), a sharply shorter gap than any prior recurrence on record. Per the
+standing note on this pattern, a gap shrinking well below 12 days would
+suggest the blocking is intensifying - this is that signal.
+
+**Recommended action:** treat as chronic-but-worth-watching rather than
+routine; if another occurrence lands within hours-to-a-few-days again (not
+the usual 1-5+ days), escalate from "expected chronic" to "intensifying,
+worth raising with ILO or reconsidering how the gateway treats this
+endpoint."
+
+**Could not determine:** the root cause (WAF/Cloudflare rate limiting is
+the standing hypothesis, not confirmed); whether the shortened gap is a
+one-off coincidence or the start of a new, tighter cadence.
+
+### Ruled out: network-side problem
+
+All other 10 endpoints (ABS, BIS, ESTAT, FBOS, IMF, OECD, SBS, SPC, STATSNZ,
+UNICEF) stayed `healthy` throughout cycle 1630, both in the monitor's own
+checks and unaffected by anything on this routine's side, which rules out a
+network problem on this routine's end for either ECB or ILO above.
+
+### Not reported (no change / architectural)
+
+- OECD `encoding:structure_xml` charset/version header order flip: known
+  cosmetic variance, verdict stayed `ok`.
+- STATSNZ `auth:listing` `capability_appeared`: unchanged since cycle 60,
+  not re-reported.
+- ILO `/availableconstraint/` 500, ESTAT limited constraint support, and the
+  `references:contentconstraint` `ignored` verdicts on BIS/IMF/ILO: all
+  long-standing architectural facts, unchanged.
+
 ## 2026-12-07T18:45Z - cycle 1627
 
 **Changed:** ECB `degraded` -> `healthy` on the core-check axis, but the

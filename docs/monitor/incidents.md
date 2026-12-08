@@ -4,6 +4,82 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-08T06:43Z - cycle 1633
+
+Previous state for comparison: `last_cycle_id` 1630, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-kch4xc`, merged as #466): ECB
+`degraded`, ILO `provider_down`, all other 10 endpoints `healthy`. Current
+cycle 1633, `stale: false`, `gateway_up: true`, `drift: []`,
+`/api/contracts` `changes: []`. Two endpoints changed status; the other 10
+stayed `healthy` throughout.
+
+### ILO: `provider_down` -> `healthy` (recovered)
+
+**Cycle saw:** `/api/history` shows ILO back to `healthy` with no failing
+checks at cycles 1631, 1632 and 1633. The full all-403 outage recorded at
+cycle 1630 did not recur; it recovered within one cycle, same as the prior
+occurrence at cycle 1621.
+
+**Classification:** recovered. No live recheck needed since the monitor
+itself already shows three consecutive clean cycles.
+
+**History:** this is the fourth occurrence of the full-outage all-403 shape
+(cycles 1486-family pattern, 1621, 1630 now closed). The 1630 occurrence
+landed only ~18 hours after 1621, prompting the previous run to flag
+possible intensification. With no further recurrence through 1633 (one day
+later), there is not yet a clear trend of shortening intervals; treat the
+next occurrence's timing as the deciding data point, as before.
+
+**Recommended action:** none. Keep watching the interval between
+occurrences.
+
+**Could not determine:** nothing outstanding on this axis; closed for now.
+
+### ECB: `degraded` (contract-only) -> `provider_down` (core metadata failure)
+
+**Cycle saw:** a different failure shape from the contract-only episode
+reported at cycle 1630. At cycle 1633, the core checks themselves failed:
+gateway metadata (`Error: Server error '503 Service Temporarily Unavailable'`
+for `dataflow/ECB/all/latest`), gateway data (`probe status: error; HTTP 503
+from provider.`), and direct metadata (`HTTP 503`). Direct data and direct
+json both succeeded (200). All 12 contract assertions read `ok` this cycle,
+so the contract-only degradation from 1630 has cleared on that axis; this is
+a new, separate 503 burst that hit the metadata path specifically.
+
+**Live recheck** (2026-12-08T06:43Z, ~42 min after cycle 1633 started),
+3 passes against `https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest`:
+all three passes returned a clean `200`. Also checked IMF and OECD
+metadata endpoints at the same time to rule out a network-side problem on
+this routine's side: both answered normally (204 and 200 respectively, each
+provider's own expected code), so the network here is fine and the 503 was
+provider-side.
+
+**Classification:** `provider_down` per the monitor's derivation (metadata
+failed on both the gateway and direct path at cycle time). Provider-side;
+nothing to fix in our code. Same general pattern as the 503 bursts seen at
+cycles 1623-1627 and the cycle-1630 contract-only episode, but this is the
+first time in this run's visible window that the burst hit the core
+metadata check itself rather than only the contract-check URL shapes.
+
+**History:** `/api/history` records this as `provider_down` only at cycle
+1633; cycles 1631 and 1632 show `healthy` with no failing checks. This
+routine cannot retrieve `/api/contracts` for a past cycle (the endpoint
+only ever returns the latest cycle), so whether the 1630 contract-only
+episode continued quietly through 1631-1632 before escalating, or fully
+closed and a fresh burst started at 1633, cannot be determined from this
+API. Already-cleared by recheck time, ~42 minutes after the cycle started -
+consistent with the short, intermittent 503 bursts ECB has shown before.
+
+**Recommended action:** no code action. Continue watching; if the next
+run's state file shows another ECB excursion, note whether it recurs on the
+same roughly-weekly-to-daily cadence as the 1620-1630 episodes, which would
+still be within ECB's known pattern, versus a shortening interval, which
+would warrant escalation the way ILO's cycle-1630 recurrence was flagged.
+
+**Could not determine:** whether the 1630 contract-only episode and the
+1633 metadata-failure episode are the same underlying overload continuing
+intermittently, or two distinct bursts with a clean gap between them.
+
 ## 2026-12-08T00:45Z - cycle 1630
 
 Previous state for comparison: `last_cycle_id` 1627, all 12 endpoints

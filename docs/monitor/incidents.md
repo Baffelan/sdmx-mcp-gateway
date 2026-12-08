@@ -4,6 +4,64 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-08T18:43Z - cycle 1639
+
+Previous state for comparison: `last_cycle_id` 1636, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-uw0hfq`, merged as #468): ECB
+`degraded`, all other 11 endpoints `healthy`. Current cycle 1639,
+`stale: false`, `gateway_up: true`, `drift: []`. One endpoint changed status;
+all other 11 stayed `healthy` throughout, including in the three intermediate
+cycles (1637, 1638) checked via `/api/history`.
+
+### ECB: `degraded` -> `gateway_issue`, and a new alternating pattern
+
+**Cycle saw:** at cycle 1639, gateway metadata failed twice with `503 Service
+Temporarily Unavailable` from `https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest`.
+Gateway data, direct metadata, direct data and direct json all passed
+(`200`/`ok: true`). 9 of 12 contract checks read `broken` with `observed: 503`
+(`constraint:availableconstraint`, `errors:missing_artefact`, and six of the
+seven `references:*` assertions), all against the same provider endpoint.
+`/api/contracts` `changes` confirms four of those flipped from `200` at the
+prior cycle to `503` now.
+
+**Live recheck:** five requests to
+`https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest` spaced 2s
+apart returned `200, 200, 503, 503, 503`, i.e. the provider is still bursting
+503s intermittently right now, matching the cycle's shape. In the same
+window, `api.imf.org` returned `204` and `sdmx.oecd.org` returned `404`
+(both expected, non-error responses), so this is not a network problem on
+this routine's side.
+
+**Classification:** `gateway_issue` per the monitor (direct path OK, gateway
+path failing), but the live recheck shows the *same* provider URL returning
+both `200` and `503` within seconds of each other. This reads as the
+provider intermittently 503-ing under load, with the gateway's single probe
+landing on a bad moment and the monitor's later, separate direct-path checks
+landing on a good one in the same two-minute cycle window, rather than a bug
+in our gateway code. No code change is recommended from this cycle alone.
+
+**History:** pulling `/api/history?hours=48` for ECB from cycle 1630 onward
+shows a new, distinct shape: cycles 1633, 1635, 1637 and 1639 (every other
+2-hour cycle, i.e. every 4 hours exactly) are each unhealthy in some way
+(`provider_down`, `degraded`, `gateway_issue`, `gateway_issue`), with 1634,
+1636 and 1638 fully healthy in between. That is four troubled cycles in a
+row on a strict alternating cadence, where the prior run described the
+troubled cycles as irregularly spaced (2-4h apart, each a different shape).
+The cadence tightening into an exact, repeating 4-hour period is itself new
+information, separate from the fact that each individual episode keeps
+self-clearing.
+
+**Recommended action:** keep watching, read-only. Do not call
+`/api/refresh`. If the next run (expected cycle ~1641 or later) still shows
+ECB touched on cycle 1641 (the next "odd" slot in this new cadence), treat
+the alternating pattern as confirmed rather than coincidental, and consider
+whether ECB's `data-api.ecb.europa.eu` has a periodic maintenance or
+rate-limit window worth asking ECB about.
+
+**Could not determine:** whether the alternating 4-hour cadence is a
+genuine provider-side periodic job (e.g. a cache rebuild or backup window)
+or a coincidence of four samples; two more data points are needed either way.
+
 ## 2026-12-08T12:45Z - cycle 1636
 
 Previous state for comparison: `last_cycle_id` 1633, from this routine's own

@@ -4,6 +4,101 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-09T00:43Z - cycle 1642
+
+Previous state for comparison: `last_cycle_id` 1639, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-sp730k`, same branch this run
+started from): ECB `gateway_issue`, all other 11 endpoints `healthy`.
+Current cycle 1642, `stale: false`, `gateway_up: true`, `drift: []`. Two
+endpoints changed status: ECB (continuing its ongoing pattern) and ILO (a
+recurrence of a previously-closed shape). The intermediate cycles 1640 and
+1641 were also checked via `/api/history`.
+
+### ECB: `gateway_issue` -> `degraded`, contract-only this time, breaking the alternating-cadence theory
+
+**Cycle saw:** at cycle 1642, all five core checks (gateway metadata, gateway
+data, direct metadata, direct data, direct json) passed. 8 of 12 contract
+checks read `broken` or otherwise non-`ok` with `observed: 503`
+(`constraint:availableconstraint`, `errors:missing_artefact`, and six
+`references:*` assertions, plus `auth:listing` and `dialect:sdmx3` reading
+`ok`/`503` since those assertions tolerate non-200). `/api/contracts`
+`changes` confirms all of these flipped from `200`/`404` at the prior cycle
+to `503` now. Because the core checks all passed, `/api/history` shows cycle
+1642 as `healthy` for ECB; only `/api/status` and `/api/contracts` show the
+`degraded` state. This is the standing monitor gap already on record: history
+does not account for contracts.
+
+**Live recheck:** five requests to
+`https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest` spaced 2s
+apart all returned `200`, i.e. the burst had already self-cleared by the
+time of this recheck. In the same window `api.imf.org` returned `204` and
+`sdmx.oecd.org` returned `404` (both expected), so no network-wide problem
+on this routine's side.
+
+**Classification:** `degraded`, contract-only. No gateway code bug
+implicated; the contract checks hit the same provider during a transient
+503 burst that the core checks, run at a slightly different moment in the
+same cycle, missed.
+
+**History:** the prior run's open item predicted a strict 4-hour alternating
+cadence (unhealthy at 1633, 1635, 1637, 1639; healthy at 1634, 1636, 1638)
+and expected the next occurrence at ~1641. Actual: 1640 was `degraded`
+(`direct json: HTTP 503`), 1641 was fully `healthy`, and 1642 is the
+occurrence described above. The predicted cycle (1641) was clean and the
+recurrence landed one cycle later (1642) in a lighter shape (contract-only,
+not visible in `/api/history` at all). The alternating-cadence theory from
+the prior run is therefore **not confirmed**; the pattern is better
+described as frequent but irregular bursts of varying severity, all of which
+have self-cleared within the cycle or two that saw them.
+
+**Recommended action:** keep watching, read-only. Do not call
+`/api/refresh`. Drop the "strict 4-hour cadence" framing; keep tracking
+recurrence frequency and severity instead.
+
+**Could not determine:** whether the burst frequency is increasing, holding
+steady, or an artifact of how often contract checks happen to land inside a
+503 window.
+
+### ILO: `healthy` -> `gateway_issue`, recurrence of a shape closed since cycle 1594
+
+**Cycle saw:** at cycle 1642, `gateway data` failed with `probe status:
+error; HTTP 403 from provider.` All other checks (gateway metadata, direct
+metadata, direct data, direct json) passed, and all 12 contract checks read
+`ok`. This is the "gateway-only 403" shape: direct path clean, only the
+gateway's own data probe rejected.
+
+**Live recheck:** three direct requests to
+`https://sdmx.ilo.org/rest/data/ILO,DF_GED_XLU1_SEX_HHT_CHL_RT/ITA.....?firstNObservations=1`
+(the exact URL the gateway's probe uses) all returned `200` just now,
+confirming the provider is not broadly blocking this routine's egress and
+matching the cycle's own direct-path result. The gateway host itself is
+outside this routine's network allowlist, so the gateway's specific probe
+could not be independently re-run from here.
+
+**Classification:** `gateway_issue` per the monitor's vocabulary (direct
+path OK, gateway path failing), which nominally points at "our" side. The
+specific shape, a provider-returned 403 isolated to the gateway's deployed
+egress while the same query succeeds from elsewhere, is historically
+associated with a provider-side WAF/rate-limit keyed to source IP rather
+than a logic bug in the gateway code. No code change is recommended from a
+single occurrence.
+
+**History:** this exact shape (gateway-only 403, direct path clean) was last
+confirmed at cycle 1594, recovered by 1595, and had not recurred through
+1639 (closed in the prior run's open items). It has now recurred once, at
+1642, after 48 clean cycles on this axis. No flapping in the 1640-1641
+window; it appeared and, going by the direct-path recheck, has already
+cleared.
+
+**Recommended action:** keep watching, read-only. Reopen this item and treat
+a second recurrence within the next few cycles as confirmation of a pattern
+rather than a one-off.
+
+**Could not determine:** whether this is one-off provider-side rate-limiting
+of the gateway's IP or an early sign of a gateway-side regression, since the
+gateway's own egress could not be independently probed from this routine's
+network.
+
 ## 2026-12-08T18:43Z - cycle 1639
 
 Previous state for comparison: `last_cycle_id` 1636, from this routine's own

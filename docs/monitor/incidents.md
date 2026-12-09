@@ -4,6 +4,66 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-09T18:43Z - cycle 1651
+
+Previous state for comparison: `last_cycle_id` 1648, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-qruqdf`, same branch this run
+continues on): all 12 endpoints `healthy`.
+Current cycle 1651, `stale: false`, `gateway_up: true`, `drift: []`. All 12
+endpoints read `healthy` right now. `/api/history` shows no status change for
+any endpoint across cycles 1649-1651 (ILO and SBS both show `healthy` with
+empty `failing` for every intervening cycle). `/api/contracts`'s `changes`
+array (which diffs against the immediately preceding cycle, 1650) shows two
+real deltas, both already resolved by the time this run observed them.
+
+### ILO: three contract assertions read 403 at cycle 1650, back to normal at 1651
+
+**Cycle saw:** `auth:listing` was `403`, now `200`; `encoding:structure_xml`
+was `403`, now `application/vnd.sdmx.structure+xml; version=2.1;
+charset=utf-8`; `errors:missing_artefact` was `403`, now `404`. All three
+read `verdict: ok` in the current (1651) snapshot. These are contract-level
+checks, not the core metadata/data/json checks that drive overall endpoint
+status, so ILO's `/api/status` and `/api/history` status stayed `healthy`
+through the whole window; the blip is only visible in the one-cycle `changes`
+diff, which the monitor does not retain beyond the latest cycle.
+
+**Live recheck:** just now, direct requests to
+`https://sdmx.ilo.org/rest/dataflow/ILO/all/latest?detail=allstubs` (200),
+`https://sdmx.ilo.org/rest/dataflow/ILO/NOPE_NOT_REAL/latest` (404), and the
+structure XML content-type on a plain dataflow fetch (`application/vnd.sdmx.
+structure+xml; charset=utf-8; version=2.1`) all confirm ILO is currently
+answering normally. Other endpoints were unaffected in the same window, so
+this was not a network-wide issue on this routine's side.
+
+**Classification:** provider-side, self-cleared within one cycle. This is a
+new occurrence of the contract-level 403 shape last recorded at cycle 1558
+(tracked separately from the core-check-level Cloudflare/WAF 403 pattern,
+whose last occurrence remains cycle 1606). Not a gateway bug: nothing in our
+code is implicated, and the gateway path was never the one affected.
+
+**History:** single-cycle occurrence (1650 only), already resolved by 1651.
+No recurrence pattern established yet; watch for a second occurrence.
+
+**Recommended action:** none. Already resolved, no code change implicated.
+
+**Could not determine:** the exact failure reason behind the 403s (Cloudflare/
+WAF challenge is the standing hypothesis from past occurrences of 403s on
+this provider, but the monitor does not capture response headers/bodies for
+contract checks, so this cannot be confirmed either way for this occurrence).
+
+### SBS: `encoding:structure_xml` header parameter order flip (cosmetic, `ok`)
+
+**Cycle saw:** `was: application/vnd.sdmx.structure+xml; charset=utf-8;
+version=2.1`, `now: application/vnd.sdmx.structure+xml; version=2.1;
+charset=utf-8`. `verdict: ok` both before and after.
+
+**Classification:** cosmetic formatting variance in the provider's
+`Content-Type` header, no functional change. This same flip is already
+documented as harmless for OECD, FBOS and ABS; this is the first time it is
+recorded for SBS specifically. Adding SBS to that known-harmless list.
+
+**Recommended action:** none.
+
 ## 2026-12-09T12:43Z - cycle 1648
 
 Previous state for comparison: `last_cycle_id` 1645, from this routine's own

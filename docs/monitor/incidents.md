@@ -4,6 +4,96 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-09T06:43Z - cycle 1645
+
+Previous state for comparison: `last_cycle_id` 1642, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-nzib2h`, same branch this run
+started from, already up to date with no new state-discovery needed): ECB
+`degraded`, ILO `gateway_issue`, all other 10 endpoints `healthy`.
+Current cycle 1645, `stale: false`, `gateway_up: true`, `drift: []`. Two
+endpoints changed status: ECB (an escalation of its ongoing pattern) and
+ILO (recovered). Intermediate cycles 1643 and 1644 were also checked via
+`/api/history`.
+
+### ECB: `degraded` -> `provider_down`, three consecutive bad cycles, longest run yet in this burst pattern
+
+**Cycle saw:** at cycle 1645 both gateway checks failed (`gateway metadata:
+Error: Server error '503 Service Temporarily Unavailable' for url
+'https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest'`; `gateway
+data: probe status: error; HTTP 503 from provider.`) and `direct metadata`
+also failed with `HTTP 503`. `direct data` and `direct json` both passed
+(`200`). `/api/status` reports this as `provider_down`, reason "metadata
+failing on both the gateway and the direct path". 9 of 12 contract checks
+read `broken`/`skipped`/non-`ok` with `observed: 503`
+(`constraint:availableconstraint`, `errors:missing_artefact`,
+`encoding:structure_xml` skipped, and five `references:*` assertions, plus
+`auth:listing` and `dialect:sdmx3` reading `ok`/`503` since those
+assertions tolerate non-200). `/api/contracts` `changes` confirms all of
+these flipped from `200`/`404` at the prior recorded cycle to `503` now.
+
+**History check on the intermediate cycles:** 1643 was `degraded` (`direct
+metadata: HTTP 503`, `direct data: HTTP 503`), 1644 was `degraded` (`direct
+data: HTTP 503`), 1645 is the `provider_down` cycle described above. This
+is three consecutive non-healthy cycles (1643, 1644, 1645), the longest
+unbroken run seen in this burst pattern so far; prior occurrences
+self-cleared within one or two cycles (e.g. 1639-1640 was the previous
+longest, at two).
+
+**Live recheck:** direct requests just now to
+`https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest` and to
+`https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A` both
+returned `503`, i.e. the burst has **not** self-cleared as of this check,
+unlike every prior occurrence on record. In the same window `SPC`, `IMF`
+and `OECD` all answered normally (`200`/`200`/`200`), so this is not a
+network-wide problem on this routine's side.
+
+**Classification:** `provider_down` per the monitor's vocabulary (metadata
+failing on both gateway and direct paths) -- provider-side, nothing to fix
+in gateway code. The data/json checks still passing at cycle 1645 but
+failing on live recheck minutes later suggests the outage is spreading
+within ECB's own service, not narrowing.
+
+**Recommended action:** keep watching, read-only. Do not call
+`/api/refresh`. This is the first occurrence in the tracked history where
+the burst has not self-cleared by the time of the live recheck; if the next
+scheduled cycle (around 08:01Z) is still down, that would mark a real
+escalation beyond "frequent short self-clearing bursts" and worth treating
+as a sustained ECB outage rather than noise.
+
+**Could not determine:** whether this resolves before the next cycle, or
+whether it marks the start of a longer outage. The open item tracking "ECB
+burst frequency" should be updated to also track burst *duration*, since
+this is the first multi-cycle run on record.
+
+### ILO: `gateway_issue` -> `healthy`, the cycle-1642 recurrence has closed
+
+**Cycle saw:** at cycle 1645 all five core checks passed (gateway metadata,
+gateway data, direct metadata, direct data, direct json all `ok`), and all
+12 contract checks read `ok` except `references:contentconstraint`, which
+reads `ignored` as expected for ILO (accepted but silently dropped, a known
+architectural fact, not an incident).
+
+**Live recheck:** a direct request to
+`https://sdmx.ilo.org/rest/dataflow/ILO/all/latest` returned `200` just
+now, consistent with the cycle's own result.
+
+**Classification:** `healthy`. The cycle-1642 "gateway-only 403" shape
+(direct path clean, gateway path 403) did not recur at 1643 or 1644 either,
+so this closes that reopening on the strength of three consecutive clean
+cycles.
+
+**History:** the shape was open after a single occurrence at cycle 1642
+(previously closed after cycle 1594, no recurrence through 1639). It is now
+closed again, having shown no second occurrence within the next three
+cycles. Treat a future recurrence as a fresh single event rather than
+confirmation of a standing pattern, consistent with how the prior run
+reasoned about it.
+
+**Could not determine:** whether the cycle-1642 403 was caused by a
+provider-side rate limit keyed to the gateway's egress IP, since the
+gateway host is outside this routine's network allowlist and its specific
+probe could not be independently re-run.
+
 ## 2026-12-09T00:43Z - cycle 1642
 
 Previous state for comparison: `last_cycle_id` 1639, from this routine's own

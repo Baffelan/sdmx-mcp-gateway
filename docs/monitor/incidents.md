@@ -4,6 +4,80 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-09T12:43Z - cycle 1648
+
+Previous state for comparison: `last_cycle_id` 1645, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-sjr9bj`, same branch this run
+started from, already up to date with no new state-discovery needed): ECB
+`provider_down`, all other 11 endpoints `healthy`.
+Current cycle 1648, `stale: false`, `gateway_up: true`, `drift: []`. All 12
+endpoints read `healthy` right now, but two of them changed status and back
+again in the intervening cycles (1646, 1647), checked via `/api/history`.
+
+### ECB: `provider_down` -> recovered, burst stretched to four bad cycles before clearing
+
+**Cycle saw:** at cycle 1645 (the last state this routine recorded) ECB was
+`provider_down`. The burst continued one cycle further than known at the
+time: cycle 1646 was `degraded` (`direct metadata: HTTP 503`, `direct data:
+HTTP 503`, `direct json: HTTP 503`), making four consecutive non-healthy
+cycles (1643-1646), longer than the three noted as "longest yet" in the
+prior entry. Cycle 1647 came back fully `healthy`, and cycle 1648 (current)
+is also `healthy` with no `broken` or `informational` contracts.
+
+**Live recheck:** direct requests just now to
+`https://data-api.ecb.europa.eu/service/dataflow/ECB/all/latest` and to
+`https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A` both
+returned `200`, confirming the recovery the monitor already shows.
+
+**Classification:** provider-side throughout (`provider_down`/`degraded`
+per the monitor's vocabulary -- direct path failing, nothing in gateway
+code implicated). Now resolved.
+
+**History:** this is the same burst pattern tracked since cycle 1633, now
+closed with four consecutive bad cycles (1643-1646) as its longest run on
+record, up from three (1643-1645) and two (1639-1640) previously. It still
+self-cleared on its own, as every prior occurrence has, just one cycle
+later than before.
+
+**Recommended action:** none required; this closes the open item from the
+prior entry. Keep watching for whether the self-clearing duration keeps
+creeping up -- that trend line (two, then three, then four cycles) is worth
+noticing even though each individual episode resolved.
+
+**Could not determine:** what causes the underlying ECB-side 503s; this
+routine only observes the pattern from outside.
+
+### ESTAT: `healthy` -> `gateway_issue` -> `healthy`, chronic empty-error bug recurred once
+
+**Cycle saw:** cycle 1647 read `gateway_issue` with a single failing check,
+`gateway metadata: Error:` -- the message body is empty after the `Error:`
+prefix. Cycle 1648 (current) is back to `healthy`, no broken contracts.
+
+**Live recheck:** a direct request just now to
+`https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest`
+returned `200`.
+
+**Classification:** `gateway_issue` per the monitor's vocabulary (direct
+path presumably fine, gateway path failed) -- this is **ours**. It matches
+the chronic bug already on record: `tools/sdmx_tools.py` has a bare
+`except Exception` that returns `str(e)`, which is empty for some
+exception types, so the log line carries no diagnostic content. Last
+confirmed at cycle 1635 (noted as 8 clean cycles since, as of the prior
+entry); this is the first recurrence since, 12 cycles later.
+
+**History:** flapped and resolved within a single run's worth of cycles
+(reported here per this routine's standing rule to report flaps once,
+marked already resolved, rather than discard them).
+
+**Recommended action:** the underlying fix (log `repr(e)` or
+`type(e).__name__` instead of `str(e)` in the bare except in
+`tools/sdmx_tools.py`) is still not applied. Recommend applying it so the
+next occurrence is diagnosable instead of showing an empty message again.
+
+**Could not determine:** which exception type produced the empty message
+at cycle 1647, since the message itself carries no information. This is
+exactly the diagnosability gap the recommended fix would close.
+
 ## 2026-12-09T06:43Z - cycle 1645
 
 Previous state for comparison: `last_cycle_id` 1642, from this routine's own

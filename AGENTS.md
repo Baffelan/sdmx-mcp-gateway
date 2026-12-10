@@ -32,7 +32,8 @@ MCP call → @mcp.tool wrapper (main_server.py)
   - `tools/probing_tools.py`: `probe_data_url`, `suggest_nonempty_queries`.
   - `tools/reference_metadata.py`: reference metadata.
   - `tools/developer_tools.py` is unreferenced. It is dead code.
-- **Endpoints.** `config.py:SDMX_ENDPOINTS` is the provider registry: SPC (default), FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS, STATSNZ. Each entry also holds the provider's quirks (`constraints.single_flow/bulk`, `references_support`, `auth`, `default_query_params`, `data_formats`, `metadata`, `dataflow_agency`). Put new provider behaviour in this config, not in `if ep == "X"` branches. Endpoints cannot be switched at runtime:
+- **Endpoints.** `config.py:SDMX_ENDPOINTS` is the provider registry: SPC (default), FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS, STATSNZ, FSO, STATEC, NBB. Each entry also holds the provider's quirks (`constraints.single_flow/bulk`, `references_support`, `auth`, `default_query_params`, `data_formats`, `metadata`, `dataflow_agency`). Put new provider behaviour in this config, not in `if ep == "X"` branches. Endpoints cannot be switched at runtime:
+  - Only production dissemination services that serve data belong here: no development, QA or pre-production instances, and no registries that hold structures only. A new endpoint also needs a monitor entry (`monitor/endpoints_config.py`, `monitor/contracts_config.py`) or the drift guard flags it.
   - `SDMX_ENDPOINT` sets the server default once, at startup (`app_lifespan` rejects unknown keys).
   - A single call can target another provider by passing `endpoint="ECB"`.
 - **State is process-wide, not per session.** MCP 2026-07-28 has no sessions and SDK v2 enters the lifespan once per process, so there is no session layer.
@@ -135,7 +136,6 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
 - `tool_call_middleware.py`: `ToolCallMiddleware` (compact results and `sdmx.usage` log lines).
 - `utils.py`: `SDMX_NAMESPACES` and shared helpers.
 - `pyproject.toml`: the single pytest config (`[tool.pytest.ini_options]`); do not add a `pytest.ini`, it would shadow it. `Dockerfile` runs streamable-http on `${PORT:-8000}`.
-- `git stash list`: `shelved: BAFFELAN training endpoint …` holds a removed temporary training endpoint and an OECD probe-retry patch whose quirk no longer reproduces. Leave it unless asked.
 
 ## Runtime/Tooling Preferences
 

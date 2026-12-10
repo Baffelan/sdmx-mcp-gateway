@@ -6,6 +6,7 @@ from endpoints_config import ENDPOINT_KEYS, ENDPOINTS, SDMX_CSV
 EXPECTED_KEYS = {
     "SPC", "FBOS", "SBS", "ECB", "UNICEF", "IMF",
     "OECD", "ESTAT", "ILO", "ABS", "BIS", "STATSNZ",
+    "FSO", "STATEC", "NBB",
 }
 
 

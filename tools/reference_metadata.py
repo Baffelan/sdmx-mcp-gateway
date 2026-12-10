@@ -470,6 +470,19 @@ async def _bounded_get(
         return response.status_code, bytes(body), response.encoding
 
 
+async def _owning_agency(
+    client: Any, dataflow_id: str, agency: str, ctx: Any | None
+) -> str:
+    """The agency that owns the dataflow, so the version lookup and the v2 query
+    (which has no "all" wildcard) do not 404 when a caller omits a sub-agency
+    (OECD.SDD.TPS, CH1.AHBB). Best effort: on failure, the agency as given."""
+    try:
+        return await client.resolve_dataflow_agency(dataflow_id, agency, ctx=ctx)
+    except Exception as exc:
+        logger.info("could not resolve the owning agency of %s: %s", dataflow_id, exc)
+        return agency
+
+
 async def fetch_msd_metadata(
     client: Any,
     dataflow_id: str,
@@ -892,7 +905,7 @@ async def get_reference_metadata(
     untruncated read, since that is the only channel that can see a
     declared-but-empty attribute; `None` otherwise.
     """
-    agency = agency_id or client.agency_id
+    agency = await _owning_agency(client, dataflow_id, agency_id or client.agency_id, ctx)
     channels: dict[str, str] = {}
     notes: list[str] = []
     attributes: list[dict[str, Any]] = []
@@ -1105,7 +1118,7 @@ async def get_metadata_attribute_values(
       several disagreeing values look like several dataflow-wide
       statements.
     """
-    agency = agency_id or client.agency_id
+    agency = await _owning_agency(client, dataflow_id, agency_id or client.agency_id, ctx)
 
     try:
         structure = await client.get_structure_summary(

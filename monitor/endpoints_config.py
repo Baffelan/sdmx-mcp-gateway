@@ -186,6 +186,35 @@ ENDPOINTS: list[Endpoint] = [
         requires_env="SDMX_STATSNZ_KEY",
         auth_header="Ocp-Apim-Subscription-Key",
     ),
+    # Added 2026-12-10; pinned paths live-verified that day. All three are .Stat
+    # Suite and serve SDMx-JSON 2.0 (JSON 1.0 is refused or answered with HTML).
+    Endpoint(
+        key="FSO",
+        name="Swiss Federal Statistical Office (stats.swiss)",
+        base_url="https://disseminate.stats.swiss/rest",
+        agency_id="CH1",
+        metadata_path="/dataflow/all/all/latest?detail=allstubs",
+        data_path="/data/CH1.AHBB,DF_AHBB_BEITRAG/all?firstNObservations=1",
+        json_accept=SDMX_JSON_2,
+    ),
+    Endpoint(
+        key="STATEC",
+        name="STATEC Luxembourg (LUSTAT)",
+        base_url="https://lustat.statec.lu/rest",
+        agency_id="LU1",
+        metadata_path="/dataflow/LU1/all/latest?detail=allstubs",
+        data_path="/data/LU1,DF_A1100/all?firstNObservations=1",
+        json_accept=SDMX_JSON_2,
+    ),
+    Endpoint(
+        key="NBB",
+        name="National Bank of Belgium (NBB.Stat)",
+        base_url="https://nsidisseminate-stat.nbb.be/rest",
+        agency_id="BE2",
+        metadata_path="/dataflow/all/all/latest?detail=allstubs",
+        data_path="/data/BE2,DF_AFCSURV/all?firstNObservations=1",
+        json_accept=SDMX_JSON_2,
+    ),
 ]
 
 ENDPOINT_KEYS: list[str] = [ep.key for ep in ENDPOINTS]

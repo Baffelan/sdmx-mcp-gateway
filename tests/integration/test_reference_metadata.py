@@ -253,6 +253,27 @@ class FakeClient:
     # fallback rather than defining a real structure summary).
 
 
+@pytest.mark.asyncio
+@respx.mock
+async def test_metadata_is_queried_under_the_agency_that_owns_the_dataflow():
+    """Regression: on providers that publish under sub-agencies (OECD.SDD.TPS,
+    CH1.AHBB on stats.swiss), a caller that omitted agency_id got the endpoint's
+    default agency in the v2 URL, which has no "all" wildcard, so the query
+    failed and the metadata came back "inconclusive"."""
+
+    class SubAgencyClient(FakeClient):
+        async def resolve_dataflow_agency(self, dataflow_id, agency_id=None, ctx=None):
+            return "SPC.SDD"
+
+    route = respx.get(
+        url__startswith="https://example.org/rest/v2/data/dataflow/SPC.SDD/DF_SDG/4.3/"
+    ).respond(200, text=MSD_CSV)
+    result = await get_reference_metadata(SubAgencyClient(), "DF_SDG", key=None)
+    assert route.called
+    assert result["agency_id"] == "SPC.SDD"
+    assert result["channels"]["msd_v2"] == "found"
+
+
 class _FakeDimension:
     def __init__(self, id):
         self.id = id

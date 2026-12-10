@@ -310,6 +310,22 @@ class SDMXProgressiveClient:
         except Exception:
             return 0, ""
 
+    async def resolve_dataflow_agency(
+        self,
+        dataflow_id: str,
+        agency_id: str | None = None,
+        ctx: Context[Any, Any] | None = None,
+    ) -> str:
+        """The agency that owns a dataflow, which may differ from the one asked.
+
+        Providers that publish under sub-agencies (OECD.SDD.TPS, CH1.AHBB, or
+        IMF-owned flows on NBB) answer 404 for the endpoint's default agency.
+        get_dataflow_overview retries under the "all" wildcard and reads the
+        owner from the response, so this costs one cached request.
+        """
+        overview = await self.get_dataflow_overview(dataflow_id, agency_id, ctx=ctx)
+        return overview.agency
+
     async def resolve_version(
         self,
         dataflow_id: str,

@@ -227,6 +227,60 @@ SDMX_ENDPOINTS: dict[str, dict[str, Any]] = {
             "format": "xml",
         },
     },
+    # .Stat Suite instances added 2026-12-10, from the endpoints the migration
+    # readiness scanner (spc/migra) and the SDMx Global Discovery Service list.
+    # Development, QA and registry-only services were left out. Live-probed
+    # 2026-12-10: every references value answers 200, /availableconstraint/
+    # returns Actual with the obs_count annotation, bare-flow data URLs work.
+    "FSO": {
+        "name": "Swiss Federal Statistical Office (stats.swiss)",
+        "base_url": "https://disseminate.stats.swiss/rest",
+        "agency_id": "CH1",
+        "description": "Swiss official statistics",
+        "constraints": {
+            "single_flow": "availableconstraint",
+            # Dataflows are owned by ~40 sub-agencies (CH1.AHBB, CH1.SSV, ...),
+            # so one agency's /contentconstraint/ would cover only a slice.
+            "bulk": None,
+        },
+        # Like OECD: list across the sub-agencies.
+        "dataflow_agency": "all",
+        "references_support": ["none", "children", "parents", "all"],
+        # Reference metadata via the .Stat Suite v2 MSD query. Verified 2026-12-10.
+        "metadata": {"v2_path": "/v2", "status": "supported"},
+    },
+    "STATEC": {
+        "name": "STATEC Luxembourg (LUSTAT)",
+        "base_url": "https://lustat.statec.lu/rest",
+        "agency_id": "LU1",
+        "description": "Luxembourg official statistics",
+        "constraints": {
+            "single_flow": "availableconstraint",
+            # /contentconstraint/LU1/all/latest: ~5 MB, ~13 s, Actual constraints.
+            "bulk": "contentconstraint",
+        },
+        "references_support": ["none", "children", "parents", "all"],
+        # STATEC: the v2 metadata query answers 422 "Unable to generate SQL"
+        # for every dataflow tried. Verified 2026-12-10.
+        "metadata": {"status": "unsupported",
+                     "reason": "v2 metadata query fails (HTTP 422)"},
+    },
+    "NBB": {
+        "name": "National Bank of Belgium (NBB.Stat)",
+        "base_url": "https://nsidisseminate-stat.nbb.be/rest",
+        "agency_id": "BE2",
+        "description": "Belgian economic and financial statistics",
+        "constraints": {
+            "single_flow": "availableconstraint",
+            # /contentconstraint/BE2/all/latest: ~13 MB, ~6 s, Actual constraints.
+            "bulk": "contentconstraint",
+        },
+        # Most flows are BE2's; ~30 use IMF DSDs and are owned by agency IMF.
+        "dataflow_agency": "all",
+        "references_support": ["none", "children", "parents", "all"],
+        # Reference metadata via the .Stat Suite v2 MSD query. Verified 2026-12-10.
+        "metadata": {"v2_path": "/v2", "status": "supported"},
+    },
 }
 
 

@@ -85,7 +85,7 @@ def test_strip_markup_collapses_self_referential_link_despite_surrounding_whites
 
 
 def test_providers_verified_serving_msd_metadata():
-    for key in ("SPC", "OECD", "FBOS", "SBS"):
+    for key in ("SPC", "OECD", "FBOS", "SBS", "FSO", "NBB"):
         support = get_metadata_support(key)
         assert support is not None, key
         assert support["status"] == "supported", key
@@ -93,8 +93,9 @@ def test_providers_verified_serving_msd_metadata():
 
 
 def test_providers_that_route_v2_but_fail_are_marked_unsupported():
-    """ABS 404s and ILO 500s on the metadata query (verified 2026-07-29)."""
-    for key in ("ABS", "ILO"):
+    """ABS 404s and ILO 500s on the metadata query (verified 2026-07-29); STATEC
+    answers 422 (verified 2026-12-10)."""
+    for key in ("ABS", "ILO", "STATEC"):
         support = get_metadata_support(key)
         assert support is not None, key
         assert support["status"] == "unsupported", key
@@ -116,8 +117,8 @@ def test_every_endpoint_is_classified_exactly_once():
     default into 'no metadata support' without someone deciding that."""
     from config import SDMX_ENDPOINTS
 
-    supported = {"SPC", "OECD", "FBOS", "SBS"}
-    routed_but_failing = {"ABS", "ILO"}
+    supported = {"SPC", "OECD", "FBOS", "SBS", "FSO", "NBB"}
+    routed_but_failing = {"ABS", "ILO", "STATEC"}
     no_v2 = {"ECB", "UNICEF", "IMF", "ESTAT", "BIS", "STATSNZ"}
 
     assert supported | routed_but_failing | no_v2 == set(SDMX_ENDPOINTS)

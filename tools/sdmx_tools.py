@@ -293,7 +293,10 @@ async def get_dataflow_structure(
                 }
             )
 
-        # Get dataflow name from overview
+        # Get dataflow name from overview. The overview also names the agency
+        # that owns the dataflow, which differs from the one asked for on
+        # providers that publish under sub-agencies (OECD.SDD.TPS, CH1.AHBB):
+        # report that one, since callers reuse it for data and metadata URLs.
         dataflow_name = ""
         try:
             overview = await client.get_dataflow_overview(
@@ -303,6 +306,8 @@ async def get_dataflow_structure(
             )
             if hasattr(overview, "name"):
                 dataflow_name = overview.name
+            if isinstance(getattr(overview, "agency", None), str) and overview.agency:
+                agency_id = overview.agency
         except Exception:
             pass
 

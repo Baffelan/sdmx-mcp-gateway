@@ -10,7 +10,7 @@ A Model Context Protocol (MCP) server that provides progressive discovery tools 
 - **Structured Outputs**: All tools return validated Pydantic models
 - **Multiple Transports**: STDIO (development) and Streamable HTTP (production)
 - **Code Mode (experimental)**: one sandboxed script can chain and parallelise many tool calls (`SDMX_CODE_MODE`)
-- **Multi-Provider Support**: SPC, FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS, STATSNZ
+- **Multi-Provider Support**: SPC, FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS, STATSNZ, FSO, STATEC, NBB
 
 ## Quick Start
 
@@ -192,6 +192,9 @@ The server default is set once at startup from the `SDMX_ENDPOINT` env var and i
 | `ILO`    | International Labour Organization | Labour and employment statistics     | Actual (single) |
 | `ESTAT`  | Eurostat                         | European Union official statistics    | None |
 | `STATSNZ` | Stats NZ (Aotearoa Data Explorer) | New Zealand official statistics (needs `SDMX_STATSNZ_KEY`) | Actual (single) |
+| `FSO`    | Swiss Federal Statistical Office (stats.swiss) | Swiss official statistics | Actual (single) |
+| `STATEC` | STATEC Luxembourg (LUSTAT)       | Luxembourg official statistics        | Actual (single + bulk) |
+| `NBB`    | National Bank of Belgium (NBB.Stat) | Belgian economic and financial statistics | Actual (single + bulk) |
 
 Target a provider per call:
 

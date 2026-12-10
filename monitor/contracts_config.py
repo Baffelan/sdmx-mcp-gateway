@@ -130,4 +130,26 @@ EXPECTATIONS: dict[str, ContractExpectation] = {
         missing_artefact_status=404, constraint_type="Actual",
         auth_required_for_listing=True,
     ),
+    # Live-probed 2026-12-10.
+    "FSO": ContractExpectation(
+        key="FSO", flow_agency="CH1.AHBB", flow_id="DF_AHBB_BEITRAG",
+        references=dict(_ALL_REFERENCES_WORK),
+        availableconstraint_status=200, sdmx3_status=400,
+        missing_artefact_status=404, constraint_type="Actual",
+        obs_count_annotation=True,
+    ),
+    "STATEC": ContractExpectation(
+        key="STATEC", flow_agency="LU1", flow_id="DF_A1100",
+        references=dict(_ALL_REFERENCES_WORK),
+        availableconstraint_status=200, sdmx3_status=400,
+        missing_artefact_status=404, constraint_type="Actual",
+        obs_count_annotation=True,
+    ),
+    "NBB": ContractExpectation(
+        key="NBB", flow_agency="BE2", flow_id="DF_AFCSURV",
+        references=dict(_ALL_REFERENCES_WORK),
+        availableconstraint_status=200, sdmx3_status=404,
+        missing_artefact_status=404, constraint_type="Actual",
+        obs_count_annotation=True,
+    ),
 }

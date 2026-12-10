@@ -82,6 +82,9 @@ class GatewaySession:
                 httpx.AsyncClient(
                     timeout=_transport_timeout(self._timeout_s, self._call_timeout_s),
                     follow_redirects=True,
+                    # A stateless gateway sees client_info only on initialize; the
+                    # User-Agent names the monitor in the usage log of every call.
+                    headers={"User-Agent": "sdmx-monitor/0.1.0"},
                 )
             )
             transport = await self._stack.enter_async_context(

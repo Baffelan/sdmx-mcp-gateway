@@ -87,6 +87,44 @@ async def test_2026_client_info_from_request_meta_wins(caplog):
     assert json.loads(caplog.records[-1].getMessage())["client"] == "surfer"
 
 
+async def test_a_stateless_legacy_client_is_identified_by_user_agent(caplog):
+    """Regression: on the stateless transport a 2025-era client's clientInfo
+    arrives only with initialize, so every production usage line said
+    client=null and the monitor could not be told apart from real users."""
+    ctx = _ctx(client_name=None)
+    ctx.request = SimpleNamespace(headers={"user-agent": "sdmx-monitor/0.1.0"})
+
+    async def call_next(_ctx):
+        return _wire_result("{}")
+
+    with caplog.at_level(logging.INFO, logger="sdmx.usage"):
+        await ToolCallMiddleware()(ctx, call_next)
+
+    record = json.loads(caplog.records[-1].getMessage())
+    assert record["client"] is None
+    assert record["user_agent"] == "sdmx-monitor/0.1.0"
+
+
+def test_http_mode_keeps_info_off_stderr_and_errors_on_it(capsys):
+    """Railway labels every stderr line an error: in HTTP mode routine INFO
+    lines must go to stdout, while real warnings and errors stay on stderr."""
+    from main_server import _configure_http_logging
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    try:
+        _configure_http_logging(logging.INFO)
+        log = logging.getLogger("sdmx.test")
+        log.info("routine")
+        log.error("broken")
+    finally:
+        root.handlers[:], root.level = saved_handlers, saved_level
+
+    out, err = capsys.readouterr()
+    assert "routine" in out and "routine" not in err
+    assert "broken" in err and "broken" not in out
+
+
 async def test_other_methods_pass_through_untouched():
     sentinel = {"tools": []}
 

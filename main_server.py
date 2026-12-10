@@ -5481,17 +5481,28 @@ def query_builder(dataflow_info: dict[str, str], user_requirements: str):
 # =============================================================================
 
 
+def _configure_http_logging(level: int) -> None:
+    """One plain line per record: INFO and below to stdout, WARNING and above to stderr.
+
+    Container platforms (Railway among them) label every stderr line an error,
+    and the SDK's console handler wraps long records over several lines. The
+    STDIO transport keeps everything on stderr, since stdout carries JSON-RPC.
+    """
+    formatter = logging.Formatter("%(levelname)s %(name)s: %(message)s")
+    to_stdout = logging.StreamHandler(sys.stdout)
+    to_stdout.addFilter(lambda record: record.levelno < logging.WARNING)
+    to_stderr = logging.StreamHandler(sys.stderr)
+    to_stderr.setLevel(logging.WARNING)
+    root = logging.getLogger()
+    root.handlers[:] = []
+    for handler in (to_stdout, to_stderr):
+        handler.setFormatter(formatter)
+        root.addHandler(handler)
+    root.setLevel(level)
+
+
 def main():
     """Main entry point for the SDMX MCP Gateway server."""
-    # Configure logging here (not at module level) to avoid early stderr writes
-    # that can interfere with MCP Inspector's JSON-RPC parsing
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        stream=sys.stderr,
-    )
-    configure_usage_log()
-
     parser = argparse.ArgumentParser(
         description="SDMX MCP Gateway - Progressive discovery tools for SDMX statistical data"
     )
@@ -5531,27 +5542,31 @@ def main():
     )
 
     args = parser.parse_args()
+    level = logging.DEBUG if args.debug else logging.INFO
 
-    # Configure logging level
-    if args.debug:
-        logging.getLogger().setLevel(logging.DEBUG)
-
-    # Run with appropriate transport (no startup logging - interferes with STDIO JSON-RPC)
     if args.transport == "stdio":
+        # No startup logging: stdout carries JSON-RPC, and early stderr writes
+        # interfere with MCP Inspector. Logs stay on the SDK's stderr handler.
+        configure_usage_log(sys.stderr)
+        logging.getLogger().setLevel(level)
         mcp.run(transport="stdio")
-    elif args.transport in ("http", "streamable-http"):
-        logger.info("HTTP server listening on %s:%d", args.host, args.port)
-        mcp.run(
-            transport="streamable-http",
-            host=args.host,
-            port=args.port,
-            stateless_http=args.stateless,
-            json_response=args.json_response,
-            transport_security=_TRANSPORT_SECURITY,
-        )
-    else:
-        # Default to stdio
-        mcp.run()
+        return
+
+    import uvicorn
+
+    _configure_http_logging(level)
+    configure_usage_log(sys.stdout)
+    logger.info("HTTP server listening on %s:%d", args.host, args.port)
+    app = mcp.streamable_http_app(
+        stateless_http=args.stateless,
+        json_response=args.json_response,
+        transport_security=_TRANSPORT_SECURITY,
+        host=args.host,
+    )
+    # log_config=None: uvicorn's loggers propagate to the handlers above instead
+    # of its own, which would put its INFO lines on stderr.
+    uvicorn.run(app, host=args.host, port=args.port, log_config=None,
+                log_level=logging.getLevelName(level).lower())
 
 
 if __name__ == "__main__":

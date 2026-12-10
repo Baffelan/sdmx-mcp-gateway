@@ -7,8 +7,11 @@ a typical result). The middleware re-serialises JSON text content without
 whitespace; ``structuredContent`` is left untouched.
 
 Each tools/call also emits one JSON line on the ``sdmx.usage`` logger: tool,
-endpoint, dataflow, client, duration, response size and outcome. Argument
-values other than ``endpoint`` and ``dataflow_id`` are not logged.
+endpoint, dataflow, client, duration, response size and outcome. ``client`` is
+the clientInfo name; a 2025-era client on the stateless HTTP transport sends
+that only with ``initialize``, so for its tool calls the line carries the HTTP
+``user_agent`` instead. Argument values other than ``endpoint`` and
+``dataflow_id`` are not logged.
 """
 
 from __future__ import annotations
@@ -25,14 +28,14 @@ from mcp.types import CLIENT_INFO_META_KEY, CallToolResult
 usage_logger = logging.getLogger("sdmx.usage")
 
 
-def configure_usage_log() -> None:
-    """Write usage records to stderr as bare JSON lines, one per call.
+def configure_usage_log(stream: Any = None) -> None:
+    """Write usage records to `stream` (default stderr) as bare JSON lines, one per call.
 
     The SDK's console handler wraps long records over several lines with
     timestamps, which log stores cannot parse as JSON. Called from the server's
     entry point, not at import, so tests and embedders keep normal propagation.
     """
-    handler = logging.StreamHandler(sys.stderr)
+    handler = logging.StreamHandler(stream if stream is not None else sys.stderr)
     handler.setFormatter(logging.Formatter("%(message)s"))
     usage_logger.addHandler(handler)
     usage_logger.setLevel(logging.INFO)
@@ -60,6 +63,13 @@ def _client_name(ctx: ServerRequestContext[Any, Any]) -> str | None:
     return getattr(client_info, "name", None)
 
 
+def _user_agent(ctx: ServerRequestContext[Any, Any]) -> str | None:
+    """The HTTP User-Agent of the request, when it came over HTTP."""
+    headers = getattr(getattr(ctx, "request", None), "headers", None)
+    agent = headers.get("user-agent") if headers is not None else None
+    return agent[:120] if agent else None
+
+
 def _outcome(result: dict[str, Any]) -> str:
     if result.get("isError"):
         return "tool_error"
@@ -84,6 +94,8 @@ class ToolCallMiddleware(ServerMiddleware[Any]):
             "dataflow_id": arguments.get("dataflow_id"),
             "client": _client_name(ctx),
         }
+        if record["client"] is None:
+            record["user_agent"] = _user_agent(ctx)
         start = time.perf_counter()
         try:
             result = await call_next(ctx)

@@ -114,13 +114,13 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
 - **Tool annotations.** Every query tool uses `@mcp.tool(annotations=_READ_ONLY_QUERY)` (`readOnlyHint`, `idempotentHint`, `openWorldHint`), which lets clients run them in parallel and auto-approve them. Keep it on new read-only tools.
 - **Every tools/call goes through `ToolCallMiddleware`** (`tool_call_middleware.py`, registered via `MCPServer(middleware=[...])`):
   - It re-serialises JSON text content compactly. The SDK hard-codes `indent=2`, and LLM clients feed that text to the model, so this saves ~30% of result tokens. `structuredContent` is untouched.
-  - It logs one JSON line per call on the `sdmx.usage` logger: tool, endpoint, dataflow_id, client name, ms, bytes, outcome. Never add other argument values (keywords, filters) to that line.
+  - It logs one JSON line per call on the `sdmx.usage` logger: tool, endpoint, dataflow_id, client name, ms, bytes, outcome. When the client name is unknown (a 2025-era client on the stateless transport sends it only with `initialize`), the line carries `user_agent` instead. Never add other argument values (keywords, filters) to that line.
 - **Model steps are the real cost for LLM clients.** Each step re-sends the client's prompt and tool definitions. Prefer tool options that let one call answer what used to need two dependent calls:
   - `probe_data_url(dataflow_id, filters)` builds the URL with `build_data_url` and returns it as `data_url`.
   - `get_dataflow_structure(include_availability=True)` attaches availability.
   - Keep the MCPServer `instructions` describing this shortest path.
 - **Fetched URLs must stay on the endpoint's origin.** `_data_url_refusal` in `main_server.py` guards every tool that takes a caller-supplied URL (`probe_data_url`, `suggest_nonempty_queries`), with a prefix match on `scheme://host/` of the endpoint's `base_url`. Any new tool that fetches a caller-supplied URL must call it: the public gateway would otherwise fetch arbitrary hosts (SSRF), including from code-mode scripts.
-- **Logging.** Use `logging` to stderr only. Never `print` or write to stdout in server code, because it corrupts the STDIO transport.
+- **Logging.** Use `logging`, never `print` or direct writes to stdout: in STDIO mode stdout carries JSON-RPC, and every log goes to stderr. In HTTP mode `main()` (`_configure_http_logging`) sends INFO and below, usage lines included, to stdout and WARNING and above to stderr, one plain line per record, because Railway labels every stderr line an error.
 - **Environment.** Settings are read from the environment at import time (`config.py`, `sdmx_progressive_client.py`). Nothing loads `.env` automatically.
   - `SDMX_BASE_URL` only affects the fallback path when there is no AppContext.
   - `SDMX_STATSNZ_KEY` is sent as the `Ocp-Apim-Subscription-Key` header.

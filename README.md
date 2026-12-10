@@ -773,7 +773,7 @@ Every cache of provider answers (dataflow listings, structures, resolved `latest
 
 ### Usage Log
 
-Every tool call writes one JSON line to stderr on the `sdmx.usage` logger: tool, endpoint, dataflow id, client name, duration, response size and outcome. Other argument values (keywords, filters) are not logged.
+Every tool call writes one JSON line on the `sdmx.usage` logger: tool, endpoint, dataflow id, client name (or the HTTP `user_agent` when a stateless client did not send one), duration, response size and outcome. Other argument values (keywords, filters) are not logged. In HTTP mode these lines and other INFO logs go to stdout and warnings and errors to stderr; in STDIO mode everything goes to stderr.
 
 ## Project Status
 

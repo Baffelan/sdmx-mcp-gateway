@@ -4,6 +4,59 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-11T00:42Z - cycle 1667
+
+Previous state for comparison: `last_cycle_id` 1664, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-84ulih`, same branch this run
+continues on): all 15 endpoints `healthy`.
+Current cycle 1667, `stale: false`, `gateway_up: true`, `drift: []`.
+`/api/history` for cycles 1665-1667 shows every other endpoint `healthy`
+throughout; only STATEC changed, and it changed in this cycle, not an earlier
+one that self-cleared.
+
+### STATEC: healthy -> provider_down, all five core checks failing
+
+**Changed:** STATEC healthy -> provider_down (new as of cycle 1667; healthy for
+every one of the preceding 10 cycles in the 48-hour window, 1657-1666).
+
+**Cycle saw:** all five core checks failed at once: gateway metadata
+`Error: ` (empty message, the known `tools/sdmx_tools.py` bare-except bug
+already tracked for ESTAT, now also seen here); gateway data `probe status:
+error; Network or transport error — provider unreachable`; direct metadata,
+direct data and direct json all `ConnectTimeout:` at the full 30 s budget
+(2 attempts each). All 12 STATEC contract assertions read `skipped` for the
+same reason. `last_success` is recorded as `2026-12-10T20:51:20+00:00`
+(cycle 1666), consistent with a failure that started exactly at 1667.
+
+**Live recheck:** could not attempt. This session's network allowlist does
+not include STATEC's host (`lustat.statec.lu`); a direct request returned
+`403 Forbidden (agent proxy: no rule or network setting allows this host)`
+from the local proxy, not from the provider. General connectivity from this
+session is fine otherwise (ECB and the monitor itself both answered
+normally), so this is a gap in this environment's configuration, not a
+network-wide problem on this routine's side. The skill's documented allowlist
+predates STATEC (and NBB, FSO) being added as endpoints, so it never had
+`lustat.statec.lu`.
+
+**Classification:** `provider_down` per the monitor's own derivation
+(metadata failing on both the gateway and the direct path) — the gateway is
+not implicated; a `ConnectTimeout` on the direct path from Railway's network
+points at the provider being unreachable, not at our code.
+
+**History:** new. STATEC has not appeared in this routine's known-flapping or
+chronic-failure lists before this run.
+
+**Recommended action:** watch the next cycle. If STATEC is still down then,
+treat it as a real provider outage; if it has recovered, record it as a
+single-cycle blip and move on. Separately, add STATEC's, NBB's and FSO's
+hosts to this skill's "Network access" allowlist so a future run can live
+recheck them instead of being blocked by this environment's own list.
+
+**Could not determine:** whether this is a genuine STATEC-side outage, a
+transient network blip on Railway's side, or something STATEC-specific
+(e.g. a maintenance window) — this routine's own network access could not
+confirm or rule out any of these from here this run.
+
 ## 2026-12-09T18:43Z - cycle 1651
 
 Previous state for comparison: `last_cycle_id` 1648, from this routine's own

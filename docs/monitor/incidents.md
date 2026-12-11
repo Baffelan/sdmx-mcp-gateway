@@ -4,6 +4,70 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-11T12:43Z - cycle 1673
+
+Previous state for comparison: `last_cycle_id` 1670, from this routine's own
+prior run (same branch, `claude/sleepy-dijkstra-xc1g05`, already merged into
+`main`). Current cycle 1673, `stale: false`, `gateway_up: true`, `drift: []`.
+
+### ESTAT: gateway_issue -> healthy, resolved
+
+**Changed:** ESTAT recovered. At the last run (cycle 1670) it had just entered
+`gateway_issue`. `/api/history` for 1664-1673 shows it held `gateway_issue`
+through cycles 1668, 1669, 1670 and 1671 (4 consecutive cycles, about 8 hours),
+then returned to `healthy` at 1672 and stayed healthy at 1673.
+
+**Cycle saw:** all ESTAT checks passing at both 1672 and 1673, no `failing`
+entries.
+
+**Live recheck:** a broad direct call shaped like `list_dataflows`
+(`GET /dataflow/ESTAT/all/latest?references=none`) from this session returned
+200 in 31.8s, comfortably inside budget. Consistent with the documented
+"`list_dataflows` is slow under load, not down" pattern (cycles 54, 55), but
+this occurrence ran longer (4 cycles / ~8h) than those quick blips.
+
+**Classification:** was `gateway_issue` (our side, per `monitor/derive.py`:
+direct path fine, gateway path failing); now `healthy`. No code change
+required; this reads as Eurostat-side load that has since eased.
+
+**History:** new as of cycle 1668, closed by cycle 1672. Not currently
+flapping.
+
+**Recommended action:** none. Treat as a resolved, somewhat extended instance
+of the known slow-`list_dataflows` pattern. Re-open if it recurs and holds
+past ~10 hours, which would point to a narrower default query or a longer
+budget for ESTAT.
+
+**Could not determine:** whether the 8-hour duration reflects sustained
+Eurostat-side load or a coincidence of two back-to-back slow cycles; the
+gateway's own `list_dataflows` call could not be live-rechecked (the gateway
+host is not in this session's network allowlist).
+
+### STATEC: still `provider_down`, no change this run
+
+Not a status change (continues unbroken from cycle 1667, confirmed previously
+alerted), so not separately notify-worthy, but recording the continuing
+duration: 7 consecutive cycles through 1673, about 14 hours. Same five checks
+failing each cycle (gateway metadata empty `Error:`, gateway data transport
+error, direct metadata/data/json all `ConnectTimeout`). Live recheck from this
+session is still blocked by this environment's own network allowlist
+(`lustat.statec.lu` not included); the monitor's own `ConnectTimeout`s are
+independent evidence from its own network. ESTAT answered normally from this
+session this run, so there is no sign of a network-wide problem on this
+routine's side.
+
+### Unchanged open items
+
+- STATSNZ `auth:listing` `capability_appeared` confirmed present again at
+  cycle 1673. Long-standing, not re-alerted.
+- ILO and OECD `encoding:structure_xml` charset/version header-order flip at
+  cycle 1673, verdict `ok` throughout. Known cosmetic pattern, not an
+  incident.
+- Housekeeping, still outstanding: `.claude/skills/monitor-triage/SKILL.md`'s
+  network allowlist still does not list STATEC, NBB or FSO's hosts.
+- Housekeeping, still outstanding: unmerged branch `claude/sleepy-dijkstra-1odcgk`
+  still sits on origin with no PR.
+
 ## 2026-12-11T06:45Z - cycle 1670
 
 Previous state for comparison: `last_cycle_id` 1667, from this routine's own

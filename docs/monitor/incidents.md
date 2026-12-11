@@ -4,6 +4,90 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-11T18:43Z - cycle 1676
+
+Previous state for comparison: `last_cycle_id` 1673, from this routine's own
+prior run (same branch, `claude/sleepy-dijkstra-au2czh`, already merged into
+`main`). Current cycle 1676, `stale: false`, `gateway_up: true`, `drift: []`.
+No contract changes (`changes: []`, no `broken` or `capability_appeared`
+verdicts in the matrix).
+
+### ESTAT: healthy -> gateway_issue
+
+**Changed:** ESTAT entered `gateway_issue` again. `/api/history` for
+1667-1676 shows it was healthy at 1672-1675 (the previous occurrence, 1668-1671,
+had already recovered and was reported closed in the 1673 entry), then flipped
+back to `gateway_issue` at 1676. One cycle so far.
+
+**Cycle saw:** `gateway metadata: tool call list_dataflows timed out after
+120.0s`. Gateway data, direct metadata and direct data all passed
+(latencies 831ms, 736ms, 305ms). Direct json is skipped by design (Eurostat
+returns 406 for SDMx-JSON).
+
+**Live recheck:** fetched
+`https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest?references=none`
+directly just now: HTTP 200 in 18.5s, 21.3 MB payload (one proxy-side transfer
+hiccup on this session's egress, unrelated to Eurostat, full payload still
+received). Well inside the 120s budget, so the live probe did not reproduce
+the timeout, only confirms the provider is reachable and the listing is on
+the slow-but-working side of its usual range.
+
+**Classification:** `gateway_issue` by the monitor's own label, but this is
+the same known recurring failure mode as the 1668-1671 and the earlier
+cycles-54/55 occurrences: ESTAT's full dataflow listing is large enough that
+it intermittently crosses our own call deadline under load. Our deadline
+firing as designed against a slow provider response, not a gateway bug, and
+not evidence the provider is down. STATEC is also failing this cycle (see
+below) but on a different, unrelated, already-chronic shape, so this does not
+read as a network-wide problem on the monitor's or this routine's side.
+
+**History:** not new as a pattern; new as an occurrence. Recurs after 4 clean
+cycles (1672-1675) since the last episode closed.
+
+**Recommended action:** none yet. Watch whether this holds past a few
+cycles; a streak longer than the 4-cycle 1668-1671 episode, or one that stops
+recovering, would be worth a closer look (narrower default query or a longer
+budget for ESTAT list_dataflows).
+
+**Could not determine:** whether this single cycle will resolve on its own
+like every prior occurrence, or is the start of a longer streak; the
+gateway's own `list_dataflows` call could not be live-rechecked (the gateway
+host is not in this session's network allowlist), only a direct call shaped
+like it.
+
+### STATEC: still `provider_down`, no change this run
+
+Not a status change (continues unbroken from cycle 1667, confirmed previously
+alerted at 1667 and carried at 1673), so not separately notify-worthy, but the
+duration keeps growing: now 10 consecutive cycles through 1676, about 20
+hours. Same five checks failing each cycle (gateway metadata empty `Error:`,
+gateway data transport error, direct metadata/data/json all `ConnectTimeout`).
+Live recheck from this session is still blocked by this environment's own
+network allowlist (`lustat.statec.lu` not included, confirmed again this run
+with a `403 host_not_allowed` from the agent proxy); the monitor's own
+`ConnectTimeout`s are independent evidence from its own network. ESTAT
+answered normally from this session this run (see above), so there is no sign
+of a network-wide problem on this routine's side. This is now a long-running
+real outage (20h+); escalate if it is not already tracked with the provider.
+
+### Unchanged open items
+
+- Housekeeping (recommended, not an incident): this skill's documented
+  "Network access" allowlist still predates STATEC, NBB and FSO and does not
+  list their hosts (`lustat.statec.lu`, `nsidisseminate-stat.nbb.be`, and
+  FSO's host). Flagged for five consecutive runs now, still outstanding.
+- Housekeeping (not an incident): `claude/sleepy-dijkstra-1odcgk` is still an
+  unmerged routine branch on origin with no open PR (one commit, `ALERT: ECB
+  healthy -> degraded, 503s + 8 contracts broken (cycle 1624)`, on top of a
+  commit already in `main`'s history). Still present; flagging again for
+  manual cleanup.
+- All other long-running architectural facts and closed flapping episodes
+  from the 1673 entry remain unchanged this cycle (ILO constraint-support
+  quirks, BIS/ILO/IMF `references:contentconstraint` `ignored`, the various
+  closed ILO 403 shapes, the closed ECB burst pattern, STATSNZ
+  `auth:listing` `capability_appeared`, the monitor's own `/api/history`
+  contracts gap). Not re-detailed here since nothing changed on any of them.
+
 ## 2026-12-11T12:43Z - cycle 1673
 
 Previous state for comparison: `last_cycle_id` 1670, from this routine's own

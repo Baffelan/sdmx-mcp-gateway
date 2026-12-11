@@ -4,6 +4,99 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-11T06:45Z - cycle 1670
+
+Previous state for comparison: `last_cycle_id` 1667, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-xwunbd`, same branch this run
+continues on). Current cycle 1670, `stale: false`, `gateway_up: true`,
+`drift: []`. `/api/history` for cycles 1667-1670 shows every endpoint except
+ESTAT and STATEC unchanged (`healthy`) throughout, and no entry in
+`/api/contracts` `changes`.
+
+### ESTAT: healthy -> gateway_issue, gateway `list_dataflows` timing out at 120s
+
+**Changed:** ESTAT healthy -> gateway_issue, new as of cycle 1668 (healthy for
+every one of the preceding 7 cycles in the 48-hour window, 1660-1667), still
+failing at 1668, 1669 and 1670 (3 consecutive cycles, about 6 hours).
+
+**Cycle saw:** only the gateway metadata check (`list_dataflows`) fails, with
+2 attempts consuming the full 120s budget each cycle
+(`tool call list_dataflows timed out after 120.0s`). Every other ESTAT check
+this cycle passes and passes fast: gateway data 785ms, direct metadata 789ms,
+direct data 307ms (direct json stays skipped by design, Eurostat returns 406
+for SDMx-JSON).
+
+**Live recheck:** direct metadata path, mirroring the monitor's own direct
+check (`GET /dataflow/ESTAT/nama_10_gdp`), reachable and fast from this
+session. A broader direct call closer to what `list_dataflows` fetches
+(`GET /dataflow/ESTAT/all/latest?references=none`) took 31.7s but returned
+200, confirming Eurostat itself is reachable and slow, not down. The gateway
+tool call itself could not be live-rechecked: `sdmx-mcp-gateway-production.up.railway.app`
+is not in this session's network allowlist (403 from the local proxy, not from
+the provider or the gateway), and it is not on the skill's documented host
+list either, so this is expected, not a gap to fix.
+
+**Classification:** `gateway_issue` per `monitor/derive.py` (direct path OK,
+gateway path failing), which the status vocabulary marks as ours to fix. In
+substance this looks like the already-documented pattern ("ESTAT:
+`list_dataflows` times out under load, then recovers, the call deadline
+firing as designed"), not a new bug: the direct single-dataflow check is
+lightweight, but `list_dataflows` fetches and parses ESTAT's full dataflow
+catalog, which this recheck shows takes 30s+ even for a narrower query under
+today's load. What is new is the duration: the documented occurrences (cycles
+54, 55) were quick, self-clearing blips; this one has now held for 3
+consecutive cycles (~6 hours) without recovering, which is why it is reported
+even though the mechanism is known.
+
+**History:** new as of cycle 1668; no prior ESTAT `gateway_issue` occurrence
+in the 48-hour window before that.
+
+**Recommended action:** watch the next cycle. If it clears on its own this
+stays the known load-driven timeout; if it holds past another cycle or two
+(roughly 10+ hours total), that would be new chronicity worth a closer look at
+whether `list_dataflows` for ESTAT needs a longer budget or a narrower default
+query, since the provider itself answers in well under the 120s ceiling for
+every check that doesn't ask it for the whole catalog.
+
+**Could not determine:** whether the gateway's `list_dataflows` call to ESTAT
+is actually stalled near 120s or failing faster and being retried into that
+total; the monitor only reports the outer timeout, and this session cannot
+reach the gateway to time the call directly.
+
+### STATEC: provider_down continues, now 4 consecutive cycles (~8 hours)
+
+**Changed:** none since the last run. STATEC was already `provider_down` at
+`last_cycle_id` 1667 and remains `provider_down` at 1670 (also 1668, 1669);
+same five failing checks each cycle (gateway metadata empty `Error: `, gateway
+data "Network or transport error", direct metadata/data/json all
+`ConnectTimeout`). Not re-alerted on its own; included here because the prior
+run's open item asked to watch it and it has now gone from a single cycle to
+a sustained 4-cycle outage.
+
+**Live recheck:** still could not attempt; `lustat.statec.lu` remains outside
+this session's network allowlist (403 from the local proxy, not the
+provider). The monitor's own `ConnectTimeout`s come from its own network, not
+this session's, so they remain real evidence of a provider-side (or
+provider-network) problem, independent of this session's inability to probe
+it. ECB and ESTAT both answered normally from this session during this run,
+so there is no sign of a network-wide problem on this routine's side either.
+
+**Classification:** `provider_down` (both gateway and direct paths failing),
+theirs, not ours.
+
+**History:** chronic as of this run: first seen at cycle 1667, unbroken
+through 1670. Per the prior run's open item, 4 consecutive cycles is now a
+real outage rather than a single-cycle blip.
+
+**Recommended action:** keep watching; nothing to fix in our code. Consider
+adding `lustat.statec.lu` to the skill's documented network allowlist so a
+future run can live-recheck STATEC directly (same housekeeping item noted
+last run, still outstanding).
+
+**Could not determine:** STATEC's current reachability from this session
+directly; only the monitor's own (consistent, multi-cycle) failure is
+available as evidence.
+
 ## 2026-12-11T00:42Z - cycle 1667
 
 Previous state for comparison: `last_cycle_id` 1664, from this routine's own

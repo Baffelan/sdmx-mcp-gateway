@@ -1,7 +1,7 @@
 {
-  "last_cycle_id": 1682,
-  "last_cycle_started_at": "2026-12-12T04:51:20+00:00",
-  "last_run": "2026-12-12T06:42Z",
+  "last_cycle_id": 1685,
+  "last_cycle_started_at": "2026-12-12T10:51:20+00:00",
+  "last_run": "2026-12-12T12:42Z",
   "baseline_established": true,
   "alerted": false,
   "endpoint_status_at_last_run": {
@@ -22,12 +22,12 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "Housekeeping (actionable, recommended): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, and FSO's host). Flagged for 7 consecutive runs now, still outstanding.",
+    "Housekeeping (actionable, recommended): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, and FSO's host). Flagged for 8 consecutive runs now, still outstanding.",
     "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', on top of a commit already in main's history). Confirmed still present as of this run. Flagging again for manual cleanup.",
     "Code bug (not fixed, not urgent): ESTAT/STATEC gateway metadata error path returns a bare 'Error: ' with no detail (tools/sdmx_tools.py, bare except Exception returning str(e)). Last observed during STATEC's cycle 1667-1677 outage; no current incident. Recommend logging repr(e) or type(e).__name__.",
-    "Architectural facts, not incidents, all confirmed stable at cycle 1682: ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; ESTAT/IMF/STATSNZ direct-json checks are skipped by design (each ignores the JSON Accept header); BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped); ILO/OECD/SBS/STATSNZ/FBOS/ABS encoding:structure_xml charset/version header order flips cosmetically from time to time, verdict always ok (seen again this cycle on ILO, was/now swapped order, verdict ok).",
-    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1682 (confirmed again this run). Not re-reported since no new change.",
+    "Architectural facts, not incidents, all confirmed stable at cycle 1685: ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; ESTAT/IMF/STATSNZ direct-json checks are skipped by design (each ignores the JSON Accept header); BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped); ILO/OECD/SBS/STATSNZ/FBOS/ABS encoding:structure_xml charset/version header order flips cosmetically from time to time, verdict always ok.",
+    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1685 (confirmed again this run). Not re-reported since no new change.",
     "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle, so a past cycle's contract state cannot be reconstructed once a newer cycle has run.",
-    "Watch items, not yet escalated: ESTAT's 'list_dataflows slow under load' gateway_issue pattern has recurred 4 times total (cycles 54/55, 1668-1671, 1676-1677); none since 1678, clean through 1682. ILO contract-level 403 blip at cycle 1650 remains a single occurrence through 1682; watch for recurrence."
+    "Watch items, not yet escalated: ESTAT's 'list_dataflows slow under load' gateway_issue pattern has recurred 4 times total (cycles 54/55, 1668-1671, 1676-1677); none since 1678, clean through 1685. ILO contract-level 403 blip at cycle 1650 remains a single occurrence through 1685; watch for recurrence."
   ]
 }

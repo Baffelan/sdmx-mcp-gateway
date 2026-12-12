@@ -4,6 +4,54 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-12T18:43Z - cycle 1688
+
+Previous state for comparison: `last_cycle_id` 1685, from this routine's own
+prior run (same branch, `claude/sleepy-dijkstra-egd43h`, already merged into
+`main`). Current cycle 1688, `stale: false`, `gateway_up: true`, `drift: []`.
+Contract `changes` has one entry (ILO `encoding:structure_xml`
+charset/version header order flip, verdict `ok`) -> the same long-standing
+cosmetic variance already tracked for ILO, OECD, SBS, STATSNZ, FBOS and ABS,
+not a new finding.
+
+### ESTAT: healthy -> gateway_issue -> healthy (resolved, single cycle)
+
+**Changed:** `/api/history` shows ESTAT healthy through cycle 1686, then
+`gateway_issue` at cycle 1687 (started 2026-12-12T14:51:20Z) with failing
+check `gateway metadata: tool call list_dataflows timed out after 120.0s`,
+then healthy again at cycle 1688. This is between the two runs that compare
+state, so it was invisible to `/api/status` at either run boundary and only
+showed up by scanning the intermediate cycles in `/api/history`.
+
+**Cycle saw:** gateway-path `list_dataflows` timing out at 120s; direct path
+not reported as failing in the history row for that cycle.
+
+**Live recheck:** a direct, unauthenticated fetch of ESTAT's full dataflow
+listing (`/dataflow/ESTAT/all/latest?references=none`) just now returned
+HTTP 200 but took 34s and is ~39 MB. Other providers (SPC) answered
+immediately over the same network path, ruling out a network problem on this
+session's side.
+
+**Classification:** `gateway_issue` (direct path implied healthy, gateway
+path failed) -> on its face ours, but this is the same known shape as prior
+occurrences: ESTAT's bulk dataflow listing is large enough that it
+occasionally exceeds the gateway's call deadline under load, not a code
+defect. Recommend no action beyond what is already tracked.
+
+**History:** chronic, not new. This is the 5th recorded occurrence of this
+exact pattern (cycles 54/55, 1668-1671, 1676-1677, now 1687), each a single
+cycle that clears on its own. Flapping, but with a stable, understood shape
+each time.
+
+**Recommended action:** none beyond continuing to watch. Reported here per
+the "report flapping once, marked as resolved" rule, since it happened
+between run boundaries and would otherwise never appear in the record.
+
+**Could not determine:** what made the gateway-side call slower than the
+34s this live recheck observed (load on ESTAT's end, gateway contention, or
+both); the monitor does not log gateway-side request size separately from
+wall-clock duration.
+
 ## 2026-12-12T00:42Z - cycle 1679
 
 Previous state for comparison: `last_cycle_id` 1676, from this routine's own

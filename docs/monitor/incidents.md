@@ -4,6 +4,77 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-12T00:42Z - cycle 1679
+
+Previous state for comparison: `last_cycle_id` 1676, from this routine's own
+prior run (same branch, already merged into `main`). Current cycle 1679,
+`stale: false`, `gateway_up: true`, `drift: []`. Contract `changes` has one
+entry (ILO `encoding:structure_xml` charset/version header order flip,
+verdict `ok`) -> the same long-standing cosmetic variance already tracked for
+ILO, OECD, SBS, STATSNZ, FBOS and ABS, not a new finding.
+
+### STATEC: provider_down -> healthy (resolved, 22-hour outage)
+
+**Changed:** STATEC recovered. History shows `provider_down` unbroken from
+cycle 1667 (started 2026-12-10T22:51:20Z) through cycle 1677
+(2026-12-11T18:51:20Z) -> 11 consecutive cycles, 22 hours -> then `healthy`
+at cycle 1678 (2026-12-11T20:51:20Z) and still healthy at 1679. Same failure
+shape throughout: gateway metadata `Error:` (empty message, the known
+bare-except bug), gateway data transport error, and ConnectTimeout on all
+three direct checks.
+
+**Live recheck:** this session's network allowlist still does not include
+`lustat.statec.lu` (same gap flagged in prior runs' housekeeping item), so a
+direct recheck from here is not possible. The monitor's own two consecutive
+healthy cycles (1678, 1679), observed from its own network, are independent
+evidence of recovery and are not affected by this session's allowlist gap.
+
+**Classification:** was `provider_down` (metadata failed on both gateway and
+direct paths) -> theirs, not ours. Now `healthy`. No code action needed; this
+was a real, extended provider-side outage, now over.
+
+**History:** chronic empty-`Error:` message on STATEC's gateway metadata
+check (the generic bare-except bug in `tools/sdmx_tools.py`, also seen on
+ESTAT) ran for the full 11-cycle outage; closed along with the rest since the
+check now passes. Flagging the underlying bug is carried forward below.
+
+**Recommended action:** none for the outage itself, it is resolved. Keep the
+`lustat.statec.lu` allowlist gap and the empty-`Error:` bug on the open-items
+list.
+
+**Could not determine:** the cause of STATEC's own 22-hour outage (DNS,
+provider deploy, infrastructure change on their side); nothing in the
+monitor's data narrows that further, and this session cannot reach the host
+directly to probe.
+
+### ESTAT: gateway_issue -> healthy (resolved)
+
+**Changed:** ESTAT's `list_dataflows` timeout episode, already open at cycle
+1676, continued one more cycle (1677, 2026-12-11T18:51:20Z) and then cleared:
+healthy at 1678 and 1679. Total this episode: cycles 1676-1677 (2 cycles),
+shorter than the earlier 1668-1671 episode (4 cycles).
+
+**Cycle saw (1677):** `gateway metadata: tool call list_dataflows timed out
+after 120.0s`; all other checks passing.
+
+**Live recheck:** fetched Eurostat's dataflow listing directly just now
+(`https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest?detail=allstubs`):
+HTTP 200 in 7.0s, comfortably inside the 120s budget.
+
+**Classification:** same known recurring pattern as cycles 54, 55, 1668-1671
+and 1676 -> ESTAT's full dataflow listing occasionally crosses our own call
+deadline under load. Our deadline firing as designed, not a gateway bug and
+not provider downtime.
+
+**History:** now closed again. Fourth distinct episode of this pattern on
+record (54/55, 1668-1671, 1676-1677 continuing the open item from last run).
+Durations so far: 2, 4, 2 cycles. No escalation needed; this remains a known,
+self-resolving pattern.
+
+**Could not determine:** nothing outstanding; the live recheck confirms the
+provider's current behaviour matches the monitor's healthy read.
+
+
 ## 2026-12-11T18:43Z - cycle 1676
 
 Previous state for comparison: `last_cycle_id` 1673, from this routine's own

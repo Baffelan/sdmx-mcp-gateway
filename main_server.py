@@ -2471,7 +2471,9 @@ async def build_data_url(
         start_period: Start of time range (optional)
         end_period: End of time range (optional)
         format_type: Output format (csv, json, xml)
-        agency_id: The agency (uses the endpoint's agency if not specified)
+        agency_id: The agency (optional). The URL names the agency that owns
+            the dataflow (/data/AGENCY,FLOW/...), looked up from the dataflow
+            itself, so a missing or wrong sub-agency is corrected.
         endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
             specific provider for this call only. Defaults to the server's
             current endpoint.

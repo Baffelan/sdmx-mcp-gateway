@@ -458,6 +458,29 @@ class TestBuildDataUrl:
         assert "url" in result
 
     @pytest.mark.asyncio
+    async def test_the_url_names_the_agency_that_owns_the_dataflow(self, mock_client):
+        """Regression: the URL was /data/FLOW/..., so callers could not recover a
+        sub-agency owner (OECD.CFE.EDS, CH1.AHBB) and .Stat Data Explorer links
+        built from it opened empty. The owner comes from the dataflow lookup,
+        whatever agency the caller passed or omitted."""
+        mock_client.resolve_dataflow_agency = AsyncMock(return_value="CH1.AHBB")
+        result = await build_data_url(
+            client=mock_client, dataflow_id="DF_AHBB_BEITRAG", key="A.TO", agency_id="CH1"
+        )
+
+        assert "/data/CH1.AHBB,DF_AHBB_BEITRAG/A.TO?" in result["url"]
+        assert ",latest" not in result["url"]  # stats.swiss rejects a version here
+        assert result["agency_id"] == "CH1.AHBB"
+
+    @pytest.mark.asyncio
+    async def test_an_unresolvable_owner_falls_back_to_the_bare_flow(self, mock_client):
+        """Providers resolve a bare flow; a guessed agency could point at nothing."""
+        mock_client.resolve_dataflow_agency = AsyncMock(side_effect=ValueError("down"))
+        result = await build_data_url(client=mock_client, dataflow_id="TRADE_FOOD", key="A.TO")
+
+        assert "/data/TRADE_FOOD/A.TO?" in result["url"]
+
+    @pytest.mark.asyncio
     async def test_build_url_invalid_dataflow(self, mock_client):
         """Test URL building with invalid dataflow ID."""
         result = await build_data_url(client=mock_client, dataflow_id="123INVALID", key="A.TO")

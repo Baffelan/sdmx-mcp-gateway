@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 import httpx
 
 from config import get_constraint_strategy
+from tools.sdmx_tools import data_flow_ref
 from ttl_cache import TtlCache
 from utils import SDMX_NAMESPACES
 
@@ -520,9 +521,9 @@ async def _build_url_from_parts(
     end_period: str | None,
     agency_id: str | None = None,
 ) -> str:
-    """Build an SDMX data URL from structured components."""
-    default_agency = agency_id or client.agency_id
-    flow_ref = _parse_flow_ref(dataflow_id, default_agency)
+    """Build an SDMX data URL from structured components, naming the owning agency."""
+    url_flow_ref = await data_flow_ref(client, dataflow_id, agency_id)
+    flow_ref = _parse_flow_ref(url_flow_ref, agency_id or client.agency_id)
     base = client.base_url.rstrip("/")
 
     if filters:
@@ -540,7 +541,7 @@ async def _build_url_from_parts(
     else:
         key = "all"
 
-    url = base + "/data/" + dataflow_id + "/" + key
+    url = base + "/data/" + url_flow_ref + "/" + key
 
     params: dict[str, str] = {}
     if start_period:

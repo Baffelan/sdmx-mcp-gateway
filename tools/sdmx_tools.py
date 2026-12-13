@@ -54,6 +54,36 @@ def _dataflow_cache_status_note(client: SDMXProgressiveClient) -> str:
     return f"Served from cache (age: {int(age_s)}s, TTL {CACHE_TTL_S:.0f}s)."
 
 
+async def data_flow_ref(
+    client: SDMXProgressiveClient,
+    dataflow_id: str,
+    agency_id: str | None = None,
+    ctx: Context[Any, Any] | None = None,
+) -> str:
+    """The flow reference a data URL carries: ``OWNER,FLOW``, without a version.
+
+    The owner is the agency the provider reports for the dataflow, looked up
+    from the (cached) dataflow overview, which retries under the "all" wildcard
+    when `agency_id` is wrong or a sub-agency was left out (OECD.CFE.EDS,
+    CH1.AHBB, IMF flows on NBB). Downstream tools such as .Stat Data Explorer
+    links need the owner, and a bare flow cannot give it back. Every provider
+    the gateway serves accepts this form on /data/ and /availableconstraint/
+    (verified 2026-12-13); a version is left out because stats.swiss rejects
+    "latest" in it. If the lookup fails the bare flow is returned: providers
+    resolve it, whereas a guessed agency could point at nothing.
+    """
+    if "," in dataflow_id:
+        return dataflow_id
+    try:
+        owner = await client.resolve_dataflow_agency(
+            dataflow_id, agency_id or client.agency_id, ctx=ctx
+        )
+    except Exception as exc:
+        logger.info("could not resolve the owner of %s: %s", dataflow_id, exc)
+        return dataflow_id
+    return owner + "," + dataflow_id if isinstance(owner, str) and owner else dataflow_id
+
+
 def structure_url(
     client: SDMXProgressiveClient, agency: str, dataflow_id: str, version: str = "latest"
 ) -> str | None:
@@ -944,7 +974,8 @@ async def build_data_url(
         ctx: MCP context for progress reporting
     """
     try:
-        agency_id = agency_id or client.agency_id
+        flow_ref = await data_flow_ref(client, dataflow_id, agency_id, ctx)
+        agency_id = flow_ref.split(",")[0] if "," in flow_ref else agency_id or client.agency_id
 
         # Validate first
         validation = await validate_query(
@@ -1005,7 +1036,7 @@ async def build_data_url(
         base_url = client.base_url.rstrip("/")
 
         # Construct the data URL
-        url = f"{base_url}/data/{dataflow_id}/{data_key}"
+        url = f"{base_url}/data/{flow_ref}/{data_key}"
 
         # Add query parameters
         params: list[str] = ["dimensionAtObservation=AllDimensions"]

@@ -4,6 +4,83 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-15T18:43Z - cycle 1724
+
+Previous state for comparison: `last_cycle_id` 1721, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-nnzlir`, already merged into
+`main` as the current HEAD). Current cycle 1724, `stale: false`,
+`gateway_up: true`, `drift: []`. Contract `changes` is empty; the only
+non-`ok` contract verdict is STATSNZ `auth:listing: capability_appeared`,
+unchanged since cycle 60 and already tracked, not re-reported.
+
+### ESTAT: gateway_issue -> healthy, with one more flap at cycle 1723 in between
+
+**Changed:** at the last run, ESTAT's recorded status was `gateway_issue`
+(cycle 1721). `/api/history` for cycles 1721-1724 shows:
+`1721 gateway_issue -> 1722 healthy -> 1723 gateway_issue -> 1724 healthy`.
+Both `gateway_issue` cycles failed the same check: `gateway metadata: tool
+call list_dataflows timed out after 120.0s`. No other endpoint changed
+status across this window, and no contract changed.
+
+**Cycle saw:** cycle 1723 repeated exactly the cycle 1721 shape (gateway
+`list_dataflows` timeout at 120s; gateway data check, direct metadata and
+direct data all ok). Cycle 1724 (current) is healthy on every check.
+
+**Live recheck:** a direct, unauthenticated fetch of ESTAT's dataflow
+listing (`/dataflow/ESTAT/all/latest?detail=allstubs`) just now returned
+HTTP 200 in 6.8s, confirming the direct path is fast and healthy right
+now, consistent with cycle 1724's reading.
+
+**Classification:** `gateway_issue` both times (direct path ok, gateway
+path failed) -> same known recurring shape as before (cycles 54/55,
+1668-1671, 1676-1677, 1687, 1721, now 1723): ESTAT's bulk dataflow listing
+occasionally exceeds the gateway's 120s call deadline under load on
+Eurostat's side. Not a new code defect.
+
+**History:** 7th occurrence of this pattern total, 2nd within this same
+48-hour window (1721 and 1723). It has recovered both times within one
+cycle (2 hours). Marking as already resolved as of cycle 1724.
+
+**Recommended action:** none beyond what is already tracked. Two
+occurrences inside one 48-hour window is a step up in frequency from the
+prior gap (1687 to 1721 was dozens of cycles); worth watching whether this
+becomes a daily pattern rather than an occasional one. If it starts
+recurring every cycle, raising the gateway's list_dataflows deadline or
+paginating ESTAT's listing becomes worth doing.
+
+**Could not determine:** why cycle 1723 recurred so soon after 1722's
+recovery (whether Eurostat had a sustained slow period spanning both
+1721 and 1723 with a lucky fast window at 1722, or two unrelated slow
+responses). The monitor does not expose per-check latency history far
+enough back to distinguish these from here.
+
+**Housekeeping carried over (not incidents):**
+- This skill's "Network access" allowlist still predates STATEC, NBB and
+  FSO being added as endpoints and does not list their hosts. Flagged for
+  21 consecutive runs now, still outstanding.
+- `claude/sleepy-dijkstra-1odcgk` is still an unmerged routine branch on
+  origin with no open PR (one commit, "ALERT: ECB healthy -> degraded,
+  503s + 8 contracts broken (cycle 1624)", on top of a commit already in
+  `main`'s history). Confirmed still present as of this run. Flagging again
+  for manual cleanup.
+- ESTAT/STATEC gateway metadata error path still returns a bare `Error: `
+  with no detail (`tools/sdmx_tools.py`, bare `except Exception` returning
+  `str(e)`). No current incident; recommend logging `repr(e)` or
+  `type(e).__name__`.
+- Architectural facts, all confirmed stable at cycle 1724: ILO
+  `/availableconstraint/` returns 500 (constraints come via
+  `?references=all`); ECB has no `/availableconstraint/` (404 expected)
+  when healthy; ESTAT has no practical constraint support; ESTAT/IMF/
+  STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF
+  `references:contentconstraint` reads `ignored` (accepted, silently
+  dropped).
+- Monitor API limitation (standing): `/api/history` computes status
+  without contracts, so a contract-only degraded state never shows up
+  there, only in `/api/status` and `/api/contracts`; `/api/contracts` only
+  ever returns the latest cycle.
+- ILO contract-level 403 blip at cycle 1650 remains a single occurrence
+  through cycle 1724; no recurrence seen this run.
+
 ## 2026-12-15T12:44Z - cycle 1721
 
 Previous state for comparison: `last_cycle_id` 1718, from this routine's own

@@ -4,6 +4,69 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-15T12:44Z - cycle 1721
+
+Previous state for comparison: `last_cycle_id` 1718, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-xiij8k`, already merged into
+`main` as the current HEAD). Current cycle 1721, `stale: false`,
+`gateway_up: true`, `drift: []`. Contract `changes` is empty; no assertion
+is `broken` or `capability_appeared`.
+
+### ESTAT: healthy -> gateway_issue (single cycle, not yet confirmed recovered)
+
+**Changed:** `/api/history` shows ESTAT healthy through cycles 1718-1720,
+then `gateway_issue` at cycle 1721 (started 2026-12-15T10:51:20Z) with
+failing check `gateway metadata: tool call list_dataflows timed out after
+120.0s`. No other endpoint changed status across cycles 1719-1721.
+
+**Cycle saw:** gateway-path `list_dataflows` timed out at 120s after 2
+attempts. Gateway-path data check ok. Direct-path metadata and data both
+ok (200). Direct-path json skipped by design (Eurostat has no SDMx-JSON).
+
+**Live recheck:** a direct, unauthenticated fetch of ESTAT's full dataflow
+listing (`/dataflow/ESTAT?references=none`) just now returned HTTP 200 but
+took 35s and is ~39.7 MB, confirming the direct path is slow but working,
+not down.
+
+**Classification:** `gateway_issue` (direct path OK, gateway path failed)
+-> on its face ours, but this is the same known recurring shape (cycles
+54/55, 1668-1671, 1676-1677, 1687, now 1721): ESTAT's bulk dataflow listing
+is large enough that it occasionally exceeds the gateway's 120s call
+deadline. Not a new code defect.
+
+**History:** 6th occurrence of this pattern. Still unresolved as of this
+run; the next cycle (due ~2026-12-15T12:51Z) had not started when this run
+finished, so recovery is not yet confirmed.
+
+**Recommended action:** none beyond what is already tracked. If this
+pattern starts recurring every cycle rather than intermittently, it is
+worth raising the gateway's list_dataflows deadline or adding pagination
+for ESTAT specifically.
+
+**Could not determine:** whether cycle 1722 recovers; the next run should
+check `/api/history` for cycle 1722's ESTAT status even though this run's
+own before/after comparison will already have moved past it.
+
+**Housekeeping carried over (not incidents):**
+- This skill's "Network access" allowlist still predates STATEC, NBB and
+  FSO being added as endpoints and does not list their hosts. Flagged for
+  20 consecutive runs now, still outstanding.
+- `claude/sleepy-dijkstra-1odcgk` is still an unmerged routine branch on
+  origin with no open PR (one commit, "ALERT: ECB healthy -> degraded,
+  503s + 8 contracts broken (cycle 1624)", on top of a commit already in
+  `main`'s history). Confirmed still present as of this run. Flagging again
+  for manual cleanup.
+- ESTAT/STATEC gateway metadata error path still returns a bare `Error: `
+  with no detail (`tools/sdmx_tools.py`, bare `except Exception` returning
+  `str(e)`). Not fixed, not urgent, no current incident.
+- Architectural facts confirmed stable at cycle 1721: ILO
+  `/availableconstraint/` 500, ECB `/availableconstraint/` 404 when
+  healthy, ESTAT no practical constraint support, ESTAT/IMF/STATSNZ
+  direct-json checks skipped by design, BIS/ILO/IMF
+  `references:contentconstraint` reads `ignored`.
+- STATSNZ `auth:listing` `capability_appeared` still present, unchanged
+  since cycle 60. Not re-reported as new.
+
 ## 2026-12-12T18:43Z - cycle 1688
 
 Previous state for comparison: `last_cycle_id` 1685, from this routine's own

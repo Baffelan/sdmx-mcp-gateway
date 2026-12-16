@@ -4,6 +4,70 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-16T18:43Z - cycle 1736
+
+Previous state for comparison: `last_cycle_id` 1733, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-o6v3n5`, already merged into `main`
+as commit `d70aebe`). Current cycle 1736, `stale: false`, `gateway_up: true`,
+`drift: []`. All 15 endpoints read `healthy` at both 1733 and 1736, so no net
+change at the two points this run compares directly. Scanning the
+intermediate cycles in `/api/history?hours=48` found one flap.
+
+### ESTAT: healthy -> gateway_issue -> healthy (list_dataflows timeout, already resolved)
+
+**Changed:** ESTAT was `healthy` at cycle 1734, `gateway_issue` at cycle 1735,
+and back to `healthy` at cycle 1736 (current). Resolved before this run
+started.
+
+**Cycle saw (1735):** `failing: ["gateway metadata: tool call list_dataflows
+timed out after 120.0s"]`. Direct path was not reported failing, so this is
+gateway-side per the monitor's own classification.
+
+**Live recheck:** fetched `GET
+https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all`
+directly just now: `200` in 32.5s. Slow, but well inside the gateway's
+120s tool-call deadline. Consistent with a transient load spike rather than
+an outage.
+
+**Classification:** `gateway_issue` strictly means the gateway path failed
+while (implicitly) the direct path did not, which the monitor's own vocabulary
+assigns to us, not Eurostat. In substance, though, this is the long-documented
+ESTAT `list_dataflows`-slow-under-load pattern (previously seen timing out at
+the 60s mark at cycles 54/55 and again in the 1721-1727 window); the gateway's
+own call deadline firing while the underlying request eventually succeeds is
+working as designed, not a new bug. The timeout value observed here (120s) is
+higher than the 60s figure recorded for the earlier occurrences, which may
+reflect a deadline change since 2026-07-30 rather than a different failure
+mode; not re-verified against the gateway's current source in this run.
+
+**History:** not new. Last confirmed recurrence before this one was in the
+1721-1727 window; cycles 1727-1734 were clean (8 cycles), so this is roughly
+a one-per-week cadence so far, not an increase in frequency.
+
+**Recommended action:** none. Continue watching for a shift toward daily
+recurrence, as previously flagged.
+
+**Could not determine:** whether the specific moment of load that caused the
+120s timeout at cycle 1735 was on Eurostat's side, the gateway host's side, or
+network path between them; the live recheck two hours later cannot speak to
+conditions at the time of the original timeout.
+
+### Also noted (not alerted on its own): ILO Content-Type parameter order
+
+`/api/contracts` `changes` has one entry: ILO `encoding:structure_xml`,
+verdict `ok`, `was`:
+`application/vnd.sdmx.structure+xml; version=2.1; charset=utf-8`, `now`:
+`application/vnd.sdmx.structure+xml; charset=utf-8; version=2.1`. Same media
+type, parameters reordered, verdict still `ok` (conforms). This is the same
+cosmetic class of change seen for ABS and OECD at cycle 1730 (which did not
+recur for either of those by cycle 1733) and for ABS at cycle 1727 noted in an
+earlier entry in this file; it is now a third distinct endpoint showing the
+same header-serialization variance. Still treating each occurrence as
+cosmetic and not an incident, since no assertion's `expected`/`observed`
+outcome changed, but the recurrence across three different endpoints is
+logged here in case it turns out to be a shared library on the monitor's own
+HTTP client rather than provider behaviour.
+
 ## 2026-12-16T00:43Z - cycle 1727
 
 Previous state for comparison: `last_cycle_id` 1724, from this routine's own

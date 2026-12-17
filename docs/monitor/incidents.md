@@ -4,6 +4,66 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-17T12:44Z - cycle 1745
+
+Previous state for comparison: `last_cycle_id` 1742, from this routine's own
+prior run (commit `aeab819`, already merged into `main`). Current cycle 1745,
+`stale: false`, `gateway_up: true`, `drift: []`. Scanned
+`/api/history?hours=48` and `?hours=168`: every endpoint besides ILO stayed
+`healthy` across the entire window. One endpoint's status differs from the
+baseline.
+
+### ILO: healthy -> gateway_issue (403s from provider; direct path clean in the cycle snapshot)
+
+**Changed:** ILO read `healthy` at cycle 1742 (baseline). In between, cycle
+1743 was `degraded` (gateway data failing plus direct metadata/data/json all
+`HTTP 403`), cycle 1744 recovered to `healthy`, and the current cycle 1745
+reads `gateway_issue` (`reason: "direct path OK; gateway path failing"`).
+
+**Cycle saw:** gateway metadata failed with `Client error '403 Forbidden' for
+url 'https://sdmx.ilo.org/rest/dataflow/ILO/all/latest'`; gateway data failed
+with `probe status: error; HTTP 403 from provider.` Direct metadata, data and
+json all succeeded with `HTTP 200`. All 12 ILO contract assertions stayed
+`ok` (one `informational`: `references:contentconstraint` reads `ignored`,
+the known architectural fact, not new).
+
+**Live recheck (~12:43 UTC, about 1h50m after the cycle):** `GET
+https://sdmx.ilo.org/rest/dataflow/ILO/all/latest` returned `HTTP 403` from
+Cloudflare on the first attempt, then `HTTP 200` on three repeated attempts
+seconds later. ECB and OECD direct endpoints both answered `HTTP 200` in the
+same window, so this session's network is fine; the 403 is ILO-side.
+
+**Classification:** the cycle's own derivation reads `gateway_issue` (by the
+vocabulary, ours: direct path succeeded, gateway path failed), but the live
+recheck disagrees with treating this as a clean gateway/provider split: the
+direct path also 403'd intermittently just now, the same way the direct path
+did at cycle 1743 and both paths did at cycle 1725. All three non-healthy ILO
+cycles in the last 7 days show the same signature: Cloudflare returning 403
+to some fraction of requests, whichever path happens to hit it at that
+moment, clearing again within 1-2 cycles. This reads as an intermittent
+ILO/Cloudflare-side block rather than a gateway code defect, even though the
+monitor's label for this specific cycle is `gateway_issue`.
+
+**History:** not new as a phenomenon, new as this specific combination. ILO
+has had exactly 3 non-healthy cycles in the last 7 days (84 cycles total):
+1725 (`provider_down`), 1743 (`degraded`), 1745 (`gateway_issue`, current).
+Every occurrence is the same 403 signature and every one recovered within
+1-2 cycles. The gateway-only failure shape (direct clean in the same
+snapshot) had not appeared in this window before cycle 1745, which is why
+it's reported here rather than folded silently into the existing "ILO
+flaps" note.
+
+**Recommended action:** no code change. Watch the next 1-2 cycles; if
+`gateway_issue` or `degraded` recurs on ILO past that, escalate, since
+persistence (rather than a single intermittent blip) would argue against a
+Cloudflare rate-limit explanation and for something specific to the
+gateway's request shape (headers, source IP, retry timing).
+
+**Could not determine:** whether the deployed gateway's own path was still
+403'ing at the moment this report was written. This session has no MCP
+client to query the deployed gateway directly; the live recheck used only
+the direct provider path, which is a different request than the gateway's.
+
 ## 2026-12-17T00:43Z - cycle 1739
 
 Previous state for comparison: `last_cycle_id` 1736, from this routine's own

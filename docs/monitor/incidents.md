@@ -4,6 +4,79 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-17T18:43Z - cycle 1748
+
+Previous state for comparison: `last_cycle_id` 1745, from this routine's own
+prior run (commit `b06da09`, already merged into `main`). Current cycle 1748,
+`stale: false`, `gateway_up: true`, `drift: []`. Scanned
+`/api/history?hours=48`: two endpoints differ from the baseline, one
+recovery and one new flap.
+
+### ILO: gateway_issue -> healthy (resolved, as the prior run expected)
+
+**Changed:** ILO read `gateway_issue` at cycle 1745 (baseline). Cycle 1746
+onward reads `healthy`, and stays `healthy` through the current cycle 1748.
+
+**History:** matches the pattern the prior run flagged for watching
+(cycles 1725, 1743, 1745 all showed the same 403-from-Cloudflare signature,
+each recovering within 1-2 cycles). No escalation needed; this closes that
+watch item.
+
+**Classification:** provider-side transient (resolved). Nothing to do.
+
+### ESTAT: healthy -> gateway_issue (list_dataflows timeout, now 2 consecutive cycles)
+
+**Changed:** ESTAT read `healthy` at cycle 1745 (baseline) and cycle 1746.
+Cycles 1747 and 1748 both read `gateway_issue`
+(`reason: "direct path OK; gateway path failing"`).
+
+**Cycle saw (both cycles):** `gateway metadata: tool call list_dataflows
+timed out after 120.0s`. Direct metadata/data checks on the same cycles
+succeeded.
+
+**Live recheck (~18:42 UTC):** direct `GET
+https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest`
+returned `HTTP 200` in 34.2s, 39.2 MB of XML. The direct path is currently
+healthy and well under the monitor's 120s call-timeout; ECB and OECD direct
+calls in the same window also answered normally, so this session's network
+is fine. No current reproduction of the timeout, consistent with the
+cycle-snapshot failures being load-dependent at ESTAT's end rather than a
+persistent gateway problem.
+
+**History:** this endpoint has flapped to `gateway_issue` before (cycles
+1735, 1737 in this same 48h window; also cycles 54, 55, 1721, 1724 per
+earlier runs), but those were always a single isolated cycle that recovered
+on the next one. This is the first time in the visible window it has stayed
+`gateway_issue` for two consecutive cycles. Worth one more cycle of
+watching before treating it as a change in severity rather than the same
+known pattern running slightly longer.
+
+**Classification:** `gateway_issue` by the monitor's own derivation (direct
+path OK, gateway path failing), which places it on us. In practice this is
+the known `list_dataflows` full-listing call against ESTAT's large
+dataflow catalog occasionally exceeding the monitor's 120s deadline under
+load; the skill's own notes describe this pattern at a 60s threshold from
+an older observation, the monitor's `CALL_TIMEOUT_S` is currently 120s
+(`monitor/main.py`), so the documented threshold there is stale and worth
+a doc fix, not a code fix.
+
+**Recommended action:** watch one more cycle. If `gateway_issue` or
+`degraded` persists past cycle 1750, escalate as a real regression (e.g.
+ESTAT's listing endpoint has become slower, or the gateway's per-call
+deadline needs to be raised for large-dataflow-catalog endpoints).
+
+**Could not determine:** whether cycles 1747-1748 reflect ESTAT running
+unusually slow during that window specifically, or an early sign that its
+dataflow catalog has grown enough to make 120s routinely marginal.
+
+### Contracts
+
+No assertion verdicts are `broken` or `capability_appeared`. One `changes`
+entry, the already-known cosmetic one: ILO's `encoding:structure_xml`
+flipped its `Content-Type` parameter order (`charset` vs `version`) again;
+verdict stayed `ok`. Not alerting, per the standing note that this has
+never persisted across consecutive cycles for the same endpoint.
+
 ## 2026-12-17T12:44Z - cycle 1745
 
 Previous state for comparison: `last_cycle_id` 1742, from this routine's own

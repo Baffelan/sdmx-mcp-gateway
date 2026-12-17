@@ -1,17 +1,17 @@
 {
-  "last_cycle_id": 1745,
-  "last_cycle_started_at": "2026-12-17T10:51:20+00:00",
-  "last_run": "2026-12-17T12:44Z",
+  "last_cycle_id": 1748,
+  "last_cycle_started_at": "2026-12-17T16:51:20+00:00",
+  "last_run": "2026-12-17T18:43Z",
   "baseline_established": true,
   "alerted": true,
   "endpoint_status_at_last_run": {
     "ABS": "healthy",
     "BIS": "healthy",
     "ECB": "healthy",
-    "ESTAT": "healthy",
+    "ESTAT": "gateway_issue",
     "FBOS": "healthy",
     "FSO": "healthy",
-    "ILO": "gateway_issue",
+    "ILO": "healthy",
     "IMF": "healthy",
     "NBB": "healthy",
     "OECD": "healthy",
@@ -22,13 +22,15 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "Watching: ILO healthy -> gateway_issue at cycle 1745 (reported this run). Same 403-from-Cloudflare signature as cycles 1725 and 1743, each recovering within 1-2 cycles; live recheck just now also saw an intermittent 403 on the direct path, so this reads as provider-side flakiness, not a gateway bug. Escalate only if gateway_issue or degraded recurs on ILO past the next 1-2 cycles.",
-    "Housekeeping (actionable, recommended): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, and FSO's host). Flagged for 28 consecutive runs now, still outstanding.",
-    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', on top of a commit already in main's history). Confirmed still present as of this run (cycle 1745). Flagging again for manual cleanup.",
+    "Watching: ESTAT healthy -> gateway_issue at cycles 1747-1748 (reported this run), list_dataflows timing out at 120s against ESTAT's large dataflow catalog. Live recheck of the direct endpoint just now succeeded in 34.2s, well under the deadline, so no current reproduction. Unlike prior ESTAT flaps (cycles 1735, 1737, and earlier ones noted in past runs), which each recovered within a single cycle, this one has now held gateway_issue for 2 consecutive cycles. Escalate if gateway_issue or degraded persists past cycle 1750; otherwise this closes as the same known load-dependent pattern running one cycle longer than usual.",
+    "ILO healthy -> gateway_issue at cycle 1745 (watched in the prior run) is now resolved: healthy again from cycle 1746 through 1748. Same 403-from-Cloudflare signature as cycles 1725 and 1743, each of which also recovered within 1-2 cycles. No further action.",
+    "Housekeeping (actionable, recommended): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, and FSO's host). Flagged for 29 consecutive runs now, still outstanding.",
+    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', on top of a commit already in main's history). Confirmed still present as of this run (cycle 1748). Flagging again for manual cleanup.",
+    "Doc inaccuracy (not urgent, found this run): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s (monitor/main.py, monitor/cycle.py, monitor/checks_gateway.py all default to 120.0). Worth correcting the skill doc's number; does not affect any finding in this run since the cycle logs themselves say '120.0s'.",
     "Code bug (not fixed, not urgent): ESTAT/STATEC gateway metadata error path returns a bare 'Error: ' with no detail (tools/sdmx_tools.py, bare except Exception returning str(e)). Last observed during STATEC's cycle 1667-1677 outage; no current incident. Recommend logging repr(e) or type(e).__name__.",
-    "Architectural facts, not incidents, all confirmed stable at cycle 1745: ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; ESTAT/IMF/STATSNZ direct-json checks are skipped by design (each ignores the JSON Accept header); BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped).",
-    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1745 (confirmed again this run). Not re-reported since no new change.",
+    "Architectural facts, not incidents, all confirmed stable at cycle 1748: ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; ESTAT/IMF/STATSNZ direct-json checks are skipped by design (each ignores the JSON Accept header); BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped).",
+    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1748 (confirmed again this run). Not re-reported since no new change.",
     "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle, so a past cycle's contract state cannot be reconstructed once a newer cycle has run.",
-    "Cosmetic, not an incident, still flipping: encoding:structure_xml Content-Type parameter-order difference (charset/version ordering), verdict stays ok. At cycle 1745 observed the 'version=2.1; charset=utf-8' order for FSO, SBS, STATEC and STATSNZ, while ABS was back to its usual 'charset=utf-8; version=2.1' order. Still not persisting across consecutive cycles for the same endpoint. Still not alerting; watching for persistence."
+    "Cosmetic, not an incident, still flipping: encoding:structure_xml Content-Type parameter-order difference (charset/version ordering), verdict stays ok. At cycle 1748 the changes array showed ILO flipping from 'charset=utf-8; version=2.1' to 'version=2.1; charset=utf-8'. Still not persisting across consecutive cycles for the same endpoint. Still not alerting; watching for persistence."
   ]
 }

@@ -4,6 +4,85 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-17T00:43Z - cycle 1739
+
+Previous state for comparison: `last_cycle_id` 1736, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-xiawpu`, already merged into `main`
+as commit `5dd95d6`). Current cycle 1739, `stale: false`, `gateway_up: true`,
+`drift: []`. Scanned `/api/history?hours=48`: cycles 1737 and 1738 (between
+the baseline and now) were both `healthy` with no failing checks. One
+endpoint changed at the current cycle.
+
+### SPC: healthy -> provider_down (HTTP 500/502, already recovered)
+
+**Changed:** SPC was `healthy` through cycle 1738 and reads `provider_down` at
+cycle 1739 (current), `reason: "metadata failing on both the gateway and the
+direct path"`.
+
+**Cycle saw:** all five uptime checks failing with `HTTP 500` (gateway
+metadata, gateway data, direct metadata, direct data, direct json), each after
+2 attempts. The contract assertions for the same cycle show the same failure
+as `HTTP 502` instead (`auth:listing` observed `502`, `constraint:*`,
+`references:*`, `errors:missing_artefact`, `dialect:sdmx3` all observed `502`
+where 13 of 14 contracts were affected; 10 flipped to `broken`/`skipped`).
+The 500-vs-502 mismatch between the two check types in the same cycle is
+itself worth a note below.
+
+**Live recheck (00:42 UTC, about 1h50m after the cycle):** `GET
+https://stats-sdmx-disseminate.pacificdata.org/rest/dataflow/SPC/all/latest`
+-> `HTTP 200`, normal SDMX-ML structure document. `GET .../availableconstraint/
+SPC_DF_EXAMPLE` (a made-up dataflow id) -> `HTTP 404`, the expected
+not-found response, not an error page. SPC has recovered.
+
+**Network ruled out:** ECB and ABS direct endpoints both answered `HTTP 200`
+in the same recheck window, so this session's network is fine; the failure
+was on SPC's side, not ours.
+
+**Classification:** `provider_down` means both the gateway and direct paths
+failed, which the monitor's vocabulary assigns to the provider, not to our
+code. Nothing to fix here.
+
+**History:** new as of cycle 1739; SPC was healthy for at least the preceding
+14 cycles shown in the 48h window (1725-1738), and has been healthy since the
+baseline run (cycle 1736). Matches the previously-documented precedent of a
+one-cycle SPC HTTP 500 that recovered (seen at cycle 26 in earlier history).
+
+**Recommended action:** none. Single-cycle blip, already resolved by live
+recheck. Watch for recurrence; if SPC drops again within the next few cycles,
+treat it as a pattern rather than independent one-offs.
+
+**Could not determine:** why the monitor's own check layer reported `HTTP 500`
+for this cycle while its contract layer reported `HTTP 502` for the identical
+window; could be two different code paths hitting SPC with different retry/
+timeout behaviour, or an upstream load balancer intermittently returning
+different error codes during the same outage. Not investigated further since
+SPC has already recovered and this did not affect the classification.
+
+### ESTAT: healthy -> gateway_issue -> healthy, second occurrence this window (already resolved)
+
+**Changed:** scanning cycles between the last two runs found ESTAT dropped to
+`gateway_issue` again at cycle 1737 (`failing: ["gateway metadata: tool call
+list_dataflows timed out after 120.0s"]`), identical shape to the cycle-1735
+occurrence already reported in the cycle-1736 entry above. Healthy again at
+1738 and still healthy at the current cycle 1739.
+
+**Classification:** `gateway_issue` (our call-deadline firing under load),
+same as the documented ESTAT `list_dataflows`-slow-under-load pattern, not a
+new bug.
+
+**History / cadence shift worth watching:** this is now two occurrences only
+2 cycles (4h) apart (1735 then 1737), inside the same 6-hour run window. The
+previously recorded cadence was roughly one occurrence per week (1721-1727,
+then clean through 1734). Two in one window is a step up from that baseline.
+Not alerting on this alone since each occurrence individually resolves within
+one cycle and the gateway's own deadline is working as designed, but if the
+next run finds another occurrence, treat the per-week assumption as broken
+and consider whether the 120s deadline needs revisiting or ESTAT's
+`list_dataflows` has gotten slower in general.
+
+**Recommended action:** none yet. Watch the next run closely for a third
+occurrence.
+
 ## 2026-12-16T18:43Z - cycle 1736
 
 Previous state for comparison: `last_cycle_id` 1733, from this routine's own

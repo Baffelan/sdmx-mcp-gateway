@@ -4,6 +4,116 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-18T18:44Z - cycle 1760
+
+Previous state for comparison: `last_cycle_id` 1757, from this routine's own
+prior run (commit `bcf87e3`, already merged into `main`, same branch this run
+started from). Current cycle 1760, `stale: false`, `gateway_up: true`,
+`drift: []`. Scanned `/api/history?hours=48` across cycles 1758-1760: two
+items, both already resolved. One contract changed.
+
+### FSO: gateway_issue -> healthy (watch closed)
+
+**Changed:** the `gateway_issue` opened at cycle 1757 (bare empty-message
+timeout on gateway `list_dataflows`) did not recur. FSO read `healthy` at
+1758, 1759 and 1760 (3 consecutive cycles), all checks and all 14 contracts
+passing.
+
+**Live recheck:** still could not reach the provider directly from this
+environment (`disseminate.stats.swiss` stays outside the network allowlist,
+`403 host_not_allowed` on a direct GET) -- same standing gap, item carried
+below. Relying on the monitor's own direct-path data for this endpoint, as
+last run.
+
+**Classification:** one-off, as the prior run predicted. No recurrence, no
+escalation needed.
+
+**Recommended action:** none. Watch closed.
+
+**Could not determine:** whether the original cycle-1757 timeout was a
+genuine latency spike or a transient hiccup on FSO's side, since it did not
+recur and we have no independent direct check.
+
+### UNICEF: healthy -> degraded -> healthy (flap, already resolved)
+
+**Changed:** cycle 1759 read `degraded`, failing `gateway data: probe status:
+empty; HTTP 404`, `direct data: HTTP 404` and `direct json: HTTP 404`.
+Sandwiched between healthy cycles 1758 and 1760. Not present in last run's
+`endpoint_status_at_last_run` (UNICEF was `healthy`), so this is new since
+cycle 1757.
+
+**Cycle saw:** data check failed on both gateway and direct paths at 1759
+(404), fully recovered by 1760 (gateway data: 1 obs, sample `96.58` /
+`1978`; direct data and json both `200`).
+
+**Live recheck (now):** `GET .../dataflow/UNICEF?references=none` -> 200;
+`GET .../availableconstraint/GLOBAL_DATAFLOW/all/all/all` -> 200. Both
+confirm UNICEF is currently healthy, independent of the monitor's own cycle
+1760 data.
+
+**Classification:** since the direct path failed alongside the gateway path
+at 1759, this is provider-side, not a gateway bug -- same shape as the
+flapping already on file for SPC, ILO and UNICEF's own prior 503 at cycle 2.
+
+**New or chronic:** single-cycle blip, first seen at 1759, not seen before
+in the recorded history.
+
+**Recommended action:** none beyond watching; treat as one-off unless it
+recurs.
+
+**Could not determine:** what UNICEF's service did at 1759 to return 404 on
+a query that had data on both sides a cycle before and a cycle after.
+
+### Contract: UNICEF constraint:availableconstraint, 404 -> 200
+
+**Changed:** `/api/contracts` `changes` array: UNICEF's
+`constraint:availableconstraint` assertion read `404` before, now reads
+`200` (`verdict: ok`, `spec_verdict: conforms`), matching
+`config.py`'s existing assumption (`UNICEF.constraints.single_flow` =
+`availableconstraint`). This lines up with the same cycle-1759 window as the
+data flap above; most likely the same transient provider issue, not a
+separate fault.
+
+**Live recheck:** confirmed 200 just now (see URL above). No gateway
+assumption needs to change; this is a recovery, not a new capability
+(`capability_appeared` was not the verdict).
+
+**Recommended action:** none. Noted because the rule is to flag any
+contract-array change, not because it indicates a problem.
+
+**Could not determine:** the exact cycle `was: 404` refers to, since
+`/api/contracts` only ever exposes the latest cycle's state (standing
+limitation, item carried below).
+
+### Standing items (carried forward, re-confirmed or unchanged this run)
+
+- **Housekeeping (actionable):** this skill's "Network access" allowlist
+  still predates STATEC, NBB and FSO and omits their hosts
+  (`lustat.statec.lu`, `nsidisseminate-stat.nbb.be`,
+  `disseminate.stats.swiss`). Reconfirmed by the same `403 host_not_allowed`
+  on `disseminate.stats.swiss` this run.
+- **Housekeeping (actionable):** `claude/sleepy-dijkstra-1odcgk` is still an
+  unmerged branch on `origin` with no open PR (one commit, `ALERT: ECB
+  healthy -> degraded, 503s + 8 contracts broken (cycle 1624)`, on a commit
+  not in `main`'s history). Still present; not touched by this run.
+- **Code bug (not fixed, not urgent):** gateway metadata error path still
+  returns bare `Error: ` when the underlying exception's `str()` is empty
+  (`tools/sdmx_tools.py`, `main_server.py`). No new occurrence this run.
+- **Doc inaccuracy (not urgent):** the skill's "flapped" notes still say
+  ESTAT's `list_dataflows` timeout is 60s; the monitor's actual
+  `CALL_TIMEOUT_S` is 120s. Not fixed this run.
+- **Architectural facts**, all stable at cycle 1760: ILO
+  `/availableconstraint/` 500; ECB no `/availableconstraint/` (404 expected)
+  while healthy; ESTAT no practical constraint support; IMF/STATSNZ
+  direct-json checks skipped by design; BIS/ILO/IMF
+  `references:contentconstraint` reads `ignored`.
+- **STATSNZ `auth:listing` `capability_appeared`**, first seen cycle 60,
+  still present at cycle 1760. Not re-reported as new.
+- **Monitor API limitation (standing):** `/api/history` excludes contracts
+  from status; `/api/contracts` only ever returns the latest cycle.
+- **Cosmetic:** `encoding:structure_xml` Content-Type parameter-order
+  difference, verdict stays `ok`, no flip this cycle. Still watching.
+
 ## 2026-12-18T12:43Z - cycle 1757
 
 Previous state for comparison: `last_cycle_id` 1754, from this routine's own

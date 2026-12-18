@@ -4,6 +4,70 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-18T00:43Z - cycle 1751
+
+Previous state for comparison: `last_cycle_id` 1748, from this routine's own
+prior run (commit `b821c6d`, this branch). Current cycle 1751, `stale: false`,
+`gateway_up: true`, `drift: []`. Scanned `/api/history?hours=48`: two
+endpoints differ from the baseline, one recovery (with an intermediate flap)
+and one new single-cycle blip.
+
+### ESTAT: gateway_issue -> healthy (resolved, flapped once more on the way)
+
+**Changed:** ESTAT read `gateway_issue` at cycle 1748 (baseline). Cycle 1749
+read `healthy`, cycle 1750 read `gateway_issue` again, and cycle 1751 (current)
+reads `healthy`.
+
+**Cycle saw (1750):** `gateway metadata: tool call list_dataflows timed out
+after 120.0s`, same shape as cycles 1747-1748. Direct metadata/data checks
+passed throughout.
+
+**History:** this is the same known `list_dataflows`-under-load pattern
+documented for ESTAT (cycles 1735, 1737, 1747, 1748, and earlier ones noted in
+past runs). The prior run flagged "escalate if gateway_issue or degraded
+persists past cycle 1750" — it recurred at exactly 1750 but was healthy again
+by 1751, so it did not persist past that point. Closing the watch item as the
+same chronic load-dependent flap, not a severity change.
+
+**Classification:** `gateway_issue` while occurring (direct path OK, gateway
+path timing out), resolved as of the current cycle. Nothing to fix; this is
+the provider's large catalog occasionally exceeding our 120s call deadline
+under load, as already documented.
+
+**Could not determine:** nothing outstanding; fully resolved by the current
+cycle.
+
+### OECD: healthy -> degraded (direct json: HTTP 500, single cycle)
+
+**Changed:** OECD read `healthy` at cycle 1748 and every cycle through 1750.
+Cycle 1751 (current) reads `degraded`, failing only `direct json: HTTP 500`.
+This endpoint has not appeared in this routine's known-flap list before.
+
+**Cycle saw:** `direct json: HTTP 500` against
+`https://sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_HICP/FRA.M......?firstNObservations=1`
+with `Accept: application/vnd.sdmx.data+json;version=2.0.0`. All four other
+OECD checks that cycle (gateway metadata, gateway data, direct metadata,
+direct data) passed.
+
+**Live recheck (~00:43 UTC):** the same URL and Accept header now returns
+`HTTP 200` with a well-formed SDMx-JSON 2.0.0 payload (`meta.schema` present,
+`dataSets` populated). Other providers checked in the same window (ESTAT
+direct, OECD direct metadata/data) also answered normally, so this is not a
+network issue on this routine's side.
+
+**Classification:** provider-side transient (OECD's SDMx-JSON endpoint
+specifically; there is no gateway-side json check to implicate the gateway
+here, since `json` is only verified on the direct path). Single occurrence,
+already recovered.
+
+**Recommended action:** none yet; watch for recurrence. If `direct json`
+fails again for OECD in a future cycle, it stops being a one-off and is worth
+a closer look at whether OECD's json endpoint has a narrower outage window
+than its XML endpoints.
+
+**Could not determine:** whether the 500 was a one-off provider blip or the
+start of an intermittent pattern; only one occurrence is visible so far.
+
 ## 2026-12-17T18:43Z - cycle 1748
 
 Previous state for comparison: `last_cycle_id` 1745, from this routine's own

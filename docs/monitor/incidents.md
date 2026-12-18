@@ -4,6 +4,62 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-18T12:43Z - cycle 1757
+
+Previous state for comparison: `last_cycle_id` 1754, from this routine's own
+prior run (commit `c285a19`, already merged into `main`). Current cycle 1757,
+`stale: false`, `gateway_up: true`, `drift: []`. Scanned `/api/history?hours=48`:
+one endpoint changed status, no contract changed (`changes: []`).
+
+### FSO: healthy -> gateway_issue (new this cycle)
+
+**Changed:** FSO read `healthy` through cycle 1756 (19 consecutive cycles back
+to at least 2026-12-16T20:51Z). Cycle 1757 reads `gateway_issue`
+(`reason: "direct path OK; gateway path failing"`).
+
+**Cycle saw:** `gateway metadata: Error: ` (bare, no detail), latency 30072 ms,
+2 attempts (retried once after 5s, same result both times). Gateway data check
+on the same cycle succeeded (3480 obs). Direct metadata, direct data and direct
+json all succeeded (14.8s, 12.7s, 16.6s). All 14 contract assertions for FSO
+read `ok`.
+
+**Live recheck:** could not reach the provider directly from this environment.
+`disseminate.stats.swiss` is not in this session's network allowlist (`403
+host_not_allowed` from the agent proxy on a direct GET to
+`/rest/dataflow/all/all/latest`) -- this is the housekeeping gap already on file
+below (allowlist predates FSO/STATEC/NBB). So the live-recheck step could not be
+completed independently; the "direct path OK" finding above is the monitor's
+own cycle 1757 data, not a check performed by this run.
+
+**Classification:** `gateway_issue` -> ours, not the provider's. Code reading:
+`tools/sdmx_tools.list_dataflows` catches the exception and returns
+`{"error": str(e), ...}` with no `next_step` key; `main_server.py`'s wrapper
+then builds `next_step=f"Error: {result['error']}"`. An empty `Error: ` means
+`str(e)` was empty, which matches `httpx.ReadTimeout` (its `str()` is empty).
+`SDMXProgressiveClient` uses a flat 30s request timeout
+(`sdmx_progressive_client.py:226`). FSO's dataflow listing goes to
+`/dataflow/all/all/latest` with `detail=full` across FSO's ~40 sub-agencies,
+while the monitor's own direct check uses the much lighter `detail=allstubs`
+on the same path -- which is why the direct check stayed well under 30s while
+the gateway's heavier query did not. 30072ms is consistent with the client's
+own 30s per-request timeout firing, not the monitor's 120s outer budget (that
+is the ESTAT pattern from cycle 1748, commit `b821c6d`; this is a different,
+shorter timeout).
+
+**History:** new as of cycle 1757. No prior occurrence for FSO in the last 48
+hours; not a known flap.
+
+**Recommended action:** watch the next cycle. If FSO reads `gateway_issue`
+again, this is not a blip and is worth fixing on the gateway side (either raise
+the per-request timeout for this endpoint or have `list_dataflows`'s liveness
+path request `detail=allstubs` the way the direct check already does).
+
+**Could not determine:** whether this is a one-off slow response or the start
+of a recurring pattern; whether the response payload size is the actual driver
+(no byte count is reported anywhere in the check); and (independently of this
+finding) whether FSO's provider-side latency has grown, since this run could
+not reach the provider directly to compare.
+
 ## 2026-12-18T00:43Z - cycle 1751
 
 Previous state for comparison: `last_cycle_id` 1748, from this routine's own

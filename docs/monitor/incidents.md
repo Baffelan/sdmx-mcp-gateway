@@ -4,7 +4,78 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
-## 2026-12-19T12:43Z - cycle 1769
+## 2026-12-19T18:44Z - cycle 1772
+
+Previous state for comparison: `last_cycle_id` 1769, from this routine's own
+prior run (commit `86af63d`, already merged into `main`, same branch this run
+started from). Current cycle 1772, `stale: false`, `gateway_up: true`,
+`drift: []`. Scanned `/api/history?hours=48` across cycles 1770-1772: one
+endpoint flapped and recovered. `/api/contracts` `changes` holds 2 was/now
+pairs (ABS and OECD, both `encoding:structure_xml`, verdict `ok` before and
+after, just the charset/version parameter order in the Content-Type header
+swapping); not alerting on those, see note below. No `broken` row. The one
+standing `capability_appeared` row (STATSNZ `auth:listing`) is unchanged from
+prior runs, not in this cycle's `changes` array.
+
+### ABS: healthy -> gateway_issue -> healthy (flap, already resolved)
+
+**Changed:** ABS read `healthy` at cycles 1769 and 1770, `gateway_issue` at
+cycle 1771 (`failing`: `gateway metadata: Error:`), and `healthy` again at
+cycle 1772 (current).
+
+**Cycle saw (cycle 1771 detail, via `/api/cycle/1771`):** gateway-path
+metadata check failed with `error: "Error: "` (empty message) after 2
+attempts, 30050ms elapsed (looks like a ~30s call deadline hit twice).
+Gateway-path data check on the same cycle succeeded (1 obs, 30070ms, so also
+right at the edge of the timeout). Direct path (metadata/data/json) all
+returned HTTP 200 the whole time, metadata in 197ms, so the provider itself
+was responsive; only the gateway's own metadata fetch stalled. The contract
+check `constraint:availableconstraint` also read `skipped` with
+`ReadTimeout:` that same cycle, consistent with ABS being briefly slow or the
+gateway's outbound connection to it being briefly slow, rather than any
+request failing outright.
+
+**Live recheck (now):** `GET https://data.api.abs.gov.au/rest/dataflow/ABS`
+-> 200 in 1.4s. A control request to ECB's metadata endpoint also returned
+200, so this was not a network-wide issue from where this routine runs.
+
+**Classification:** `gateway_issue` (direct path OK, gateway path failing) ->
+ours by the monitor's own vocabulary, but the direct path's healthy, fast
+response during the same cycle argues against a real ABS outage; this reads
+as a one-cycle slow/timed-out call on the gateway's side that resolved on its
+own two hours later.
+
+**History:** new as of cycle 1771; ABS has not shown `gateway_issue` in the
+history window scanned this run (cycles 1769-1772) before this. The bare
+`error: "Error: "` message matches a previously documented code bug (the
+gateway metadata error path returns an empty `str(e)` with no detail; see
+`tools/sdmx_tools.py` `list_dataflows`'s bare `except Exception` and
+`main_server.py`'s `next_step=f"Error: {result['error']}"` wrapping),
+previously seen on ESTAT/STATEC/FSO. This is the first time it has been seen
+on ABS.
+
+**Recommended action:** no code action from one occurrence; if `gateway
+metadata: Error:` recurs on ABS or elsewhere, the fix is in the exception
+message, not in retry logic -- the underlying timeout is already being
+retried (`attempts: 2`) and already recovers on its own.
+
+**Could not determine:** whether the 30s-ish stall was ABS being briefly slow
+to answer the gateway's specific request shape, or a transient issue on the
+gateway's outbound connection to ABS; the direct path's fast 200 in the same
+cycle only rules out a full ABS outage, not a narrower slowdown specific to
+the gateway's query.
+
+### Cosmetic: ABS and OECD `encoding:structure_xml` Content-Type parameter order flipped again
+
+**Changed:** `/api/contracts` `changes` shows ABS flipping from
+`charset=utf-8; version=2.1` to `version=2.1; charset=utf-8`, and OECD
+flipping from `version=2.1; charset=utf-8` to `charset=utf-8; version=2.1`,
+both verdict `ok` before and after. The prior run's open item recorded ILO as
+version-first and OECD as charset-first and "not flipping"; this run ILO
+reads charset-first and OECD reads charset-first too, so the ordering is not
+stable per provider as previously assumed, it is just noise in how each
+provider serializes the header per request. Not notify-worthy (verdict never
+changed), so not alerted; see updated open item below for future runs.
 
 Previous state for comparison: `last_cycle_id` 1766, from this routine's own
 prior run (commit `8aadc18`, already merged into `main`, same branch this run

@@ -4,6 +4,54 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-19T12:43Z - cycle 1769
+
+Previous state for comparison: `last_cycle_id` 1766, from this routine's own
+prior run (commit `8aadc18`, already merged into `main`, same branch this run
+started from). Current cycle 1769, `stale: false`, `gateway_up: true`,
+`drift: []`. Scanned `/api/history?hours=48` across cycles 1767-1769: one
+endpoint flapped and recovered. `/api/contracts` `changes` holds 12 was/now
+pairs, all for ILO, all tied to the same flap (see below); no `broken` or
+`capability_appeared` verdict among them. The one standing
+`capability_appeared` row (STATSNZ `auth:listing`) is unchanged from prior
+runs, not in this cycle's `changes` array.
+
+### ILO: healthy -> degraded -> healthy (flap, already resolved)
+
+**Changed:** ILO read `healthy` at cycle 1767, `degraded` at cycle 1768
+(`failing`: `direct metadata: HTTP 403`, `direct data: HTTP 403`, `direct
+json: HTTP 403`), and `healthy` again at cycle 1769 (current). Gateway-path
+checks were not in the `failing` list at 1768, so the gateway path kept
+working throughout; only ILO's direct path returned 403 across all three
+check kinds. This matches the `/api/contracts` `changes` array: all 12 ILO
+rows show `was: "403"` (or the 403 variant for the Content-Type assertion)
+and `now` back to the provider's normal response (`200`, `404`,
+`400`, or the expected Content-Type), verdict `ok` on every row except
+`references:contentconstraint`, which stays `ignored` (already a documented
+architectural fact for ILO, not new).
+
+**Cycle saw:** direct metadata/data/json all `HTTP 403` at cycle 1768 only.
+
+**Live recheck (now):** `GET https://sdmx.ilo.org/rest/dataflow/ILO/all/latest`
+-> 200. ILO is not currently returning 403.
+
+**Classification:** `degraded`, provider-side. Gateway path unaffected at
+1768, so this is not a `gateway_issue`; both the failing checks were on
+ILO's direct path only, and the provider has already recovered.
+
+**History:** new as of cycle 1768, resolved by cycle 1769. This is the same
+shape already on file for ILO (`HTTP 403 on direct data and json at cycle
+32, recovered`), just wider this time (metadata included) and recurring
+roughly 1,736 cycles later. Treating it as the same known flapping pattern,
+not a new one.
+
+**Recommended action:** none. No code or config change indicated; the
+gateway path was never affected.
+
+**Could not determine:** what triggered ILO's direct-path 403 at cycle 1768
+(rate limiting vs. a transient provider-side block) -- the monitor does not
+capture response headers or bodies for direct checks, only the status code.
+
 ## 2026-12-19T00:44Z - cycle 1763
 
 Previous state for comparison: `last_cycle_id` 1760, from this routine's own

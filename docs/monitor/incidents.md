@@ -4,6 +4,84 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-19T00:44Z - cycle 1763
+
+Previous state for comparison: `last_cycle_id` 1760, from this routine's own
+prior run (commit `2da7624`, already merged into `main`, same branch this run
+started from). Current cycle 1763, `stale: false`, `gateway_up: true`,
+`drift: []`. Scanned `/api/history?hours=48` across cycles 1761-1763: one
+endpoint flapped and recovered, no contract changed (`changes: []`).
+
+### ESTAT: healthy -> provider_down -> healthy (flap, already resolved)
+
+**Changed:** ESTAT read `healthy` at cycle 1760 (baseline) and 1761 is
+`provider_down`, failing on all four checks: `gateway metadata: Error: Server
+error '500 Internal Server Error'`, `gateway data: probe status: error; HTTP
+500 from provider`, `direct metadata: HTTP 500`, `direct data: HTTP 500`.
+Fully recovered by cycle 1762 and still healthy at 1763 (current).
+
+**Cycle saw:** HTTP 500 from `ec.europa.eu/eurostat/api/dissemination/...`
+on both the gateway and direct paths, metadata and data alike, at cycle
+1761 only.
+
+**Live recheck (now):** `GET
+.../dataflow/ESTAT/all/latest?references=none` -> 200. `GET
+.../availableconstraint/ESTAT/DEMO_PJAN/1.0/all/all/all` -> 405, matching
+the standing architectural fact that ESTAT has no practical constraint
+support (not a new finding). Checked ECB at the same time -> 200, so this
+run's own network path is fine and the 1761 failure was not a network-side
+artifact.
+
+**Classification:** `provider_down` -- both gateway and direct paths failed
+with the same HTTP 500, so this is provider-side, not a gateway bug. This is
+a different failure shape from the chronic ESTAT `list_dataflows`
+slow-under-load `gateway_issue` pattern already on file (that one is a
+120s timeout on the gateway path only, with the direct path healthy); this
+one is a flat 500 on every check, gateway and direct alike.
+
+**New or chronic:** single-cycle blip. Not seen before in the recorded
+history for ESTAT in this failure shape (the existing ESTAT history is all
+`gateway_issue` timeouts, never `provider_down` 500s).
+
+**Recommended action:** none beyond watching. One cycle, fully recovered,
+both paths affected equally -- consistent with a transient outage on
+Eurostat's dissemination API, not a code issue on our side.
+
+**Could not determine:** what caused the 500 on Eurostat's end at 1761;
+whether it was scheduled maintenance or an unplanned blip, since it did not
+recur and Eurostat's status page is outside this routine's scope.
+
+### Standing items (carried forward, re-confirmed or unchanged this run)
+
+- **Housekeeping (actionable):** the skill's "Network access" allowlist
+  still predates STATEC, NBB and FSO and omits their hosts
+  (`lustat.statec.lu`, `nsidisseminate-stat.nbb.be`,
+  `disseminate.stats.swiss`). Reconfirmed by the same `403 host_not_allowed`
+  on `disseminate.stats.swiss` this run.
+- **Housekeeping (actionable):** `claude/sleepy-dijkstra-1odcgk` is still an
+  unmerged branch on `origin` with no open PR (one commit, `ALERT: ECB
+  healthy -> degraded, 503s + 8 contracts broken (cycle 1624)`, on a commit
+  not in `main`'s history). Still present; not touched by this run.
+- **Code bug (not fixed, not urgent):** gateway metadata error path still
+  returns bare `Error: ` when the underlying exception's `str()` is empty
+  (`tools/sdmx_tools.py`, `main_server.py`). No new occurrence this run.
+- **Doc inaccuracy (not urgent):** the skill's "flapped" notes still say
+  ESTAT's `list_dataflows` timeout is 60s; the monitor's actual
+  `CALL_TIMEOUT_S` is 120s. Not fixed this run.
+- **Architectural facts**, all stable at cycle 1763: ILO
+  `/availableconstraint/` 500; ECB no `/availableconstraint/` (404 expected)
+  while healthy; ESTAT no practical constraint support (405 confirmed live
+  this run); IMF/STATSNZ direct-json checks skipped by design; BIS/ILO/IMF
+  `references:contentconstraint` reads `ignored`.
+- **STATSNZ `auth:listing` `capability_appeared`**, first seen cycle 60,
+  still present at cycle 1763 (confirmed in `/api/contracts` matrix this
+  run; not in the `changes` array, so not newly flipped). Not re-reported
+  as new.
+- **Monitor API limitation (standing):** `/api/history` excludes contracts
+  from status; `/api/contracts` only ever returns the latest cycle.
+- **Cosmetic:** `encoding:structure_xml` Content-Type parameter-order
+  difference, verdict stays `ok`, no flip this cycle. Still watching.
+
 ## 2026-12-18T18:44Z - cycle 1760
 
 Previous state for comparison: `last_cycle_id` 1757, from this routine's own

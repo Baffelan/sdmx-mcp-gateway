@@ -1,9 +1,9 @@
 {
-  "last_cycle_id": 1772,
-  "last_cycle_started_at": "2026-12-19T16:51:20+00:00",
-  "last_run": "2026-12-19T18:44Z",
+  "last_cycle_id": 1775,
+  "last_cycle_started_at": "2026-12-19T22:51:20+00:00",
+  "last_run": "2026-12-20T00:42Z",
   "baseline_established": true,
-  "alerted": true,
+  "alerted": false,
   "endpoint_status_at_last_run": {
     "ABS": "healthy",
     "BIS": "healthy",
@@ -23,13 +23,12 @@
   },
   "open_items": [
     "Housekeeping (actionable, recommended): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, disseminate.stats.swiss). Still outstanding; not rechecked live this run.",
-    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', on top of a commit not in main's history). Not rechecked this run; flagging again for manual cleanup.",
+    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', on top of a commit not in main's history). Confirmed still unmerged this run (git merge-base --is-ancestor against origin/main: not an ancestor). Flagging again for manual cleanup.",
     "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s (monitor/main.py, monitor/cycle.py, monitor/checks_gateway.py all default to 120.0). Worth correcting the skill doc's number; does not affect any finding in this run.",
-    "Code bug (not fixed, not urgent): gateway metadata error path returns a bare 'Error: ' with no detail whenever the underlying exception's str() is empty (tools/sdmx_tools.py list_dataflows, bare except Exception returning str(e); main_server.py wraps it as next_step=f\"Error: {result['error']}\"). Previously seen on ESTAT/STATEC/FSO. New occurrence this run: ABS at cycle 1771, gateway metadata call took ~30s and failed twice with the same empty message, then recovered on its own by cycle 1772; direct path was fast and healthy throughout, so this looks like a one-cycle slow/timed-out gateway call, not a real ABS outage. Still just a message-quality bug, not worth a retry-logic change since retries already happen.",
     "Architectural facts, not incidents, assumed stable (not individually rechecked live this run): ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design (each ignores the JSON Accept header); BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped).",
-    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1772 (confirmed in the /api/contracts matrix this run, not in the changes array). Not re-reported since no new change.",
-    "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle, so a past cycle's contract state cannot be reconstructed once a newer cycle has run. Note: /api/cycle/{id} does return full per-cycle detail including that cycle's own contracts snapshot, which this run used to investigate cycle 1771 -- worth recording as the way to get historical detail instead of treating it as unavailable.",
-    "Cosmetic, revised this run (was treated as stable-per-provider, is not): encoding:structure_xml Content-Type parameter order (charset vs version first) flipped for both ABS and OECD between cycles 1769 and 1772, and ILO also now reads charset-first where it previously read version-first. Verdict stays ok regardless of order. This is noise in each provider's header serialization, not a per-provider stable trait as earlier open items assumed. Not alerting on this; not worth tracking further unless a flip ever coincides with a verdict change.",
-    "ILO flap (healthy -> degraded -> healthy, cycles 1767-1769, direct 403s) reported resolved in the previous run's entry; no recurrence this run (cycles 1769-1772 all healthy for ILO on both paths)."
+    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1775 (confirmed in the /api/contracts matrix this run, not in the changes array). Not re-reported since no new change.",
+    "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle, so a past cycle's contract state cannot be reconstructed once a newer cycle has run. /api/cycle/{id} returns full per-cycle detail including that cycle's own contracts snapshot, which is the way to get historical detail instead of treating it as unavailable.",
+    "Cosmetic, recurring (confirmed again this run): encoding:structure_xml Content-Type parameter order (charset vs version first) flipped again for ILO between cycles 1772 and 1775 (now charset-first again). Verdict stays ok regardless of order. This continues to be noise in header serialization, not a stable per-provider trait. Not alerting; will keep ignoring unless a flip ever coincides with a verdict change.",
+    "ABS gateway_issue at cycle 1771 (bare empty 'Error:' on gateway metadata, previously reported and already committed in the prior run) stayed resolved through cycles 1772-1775: all healthy, no recurrence this run."
   ]
 }

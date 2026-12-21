@@ -4,6 +4,79 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-21T12:43Z - cycle 1793
+
+Previous state for comparison: `last_cycle_id` 1790, from this routine's own
+prior run (commit `4d12786`, already merged into `main`, same branch this
+run started from). Current cycle 1793, `stale: false`, `gateway_up: true`.
+Scanned `/api/history?hours=48` across cycles 1791-1793 (the gap between
+runs). All fourteen other endpoints read `healthy` at every one of those
+cycles; only FSO moved. `/api/contracts` `changes` holds two was/now pairs:
+ILO `encoding:structure_xml` (verdict `ok` both times, the same cosmetic
+charset/version Content-Type parameter order swap previously seen on ABS
+and OECD, not alerting), and UNICEF `encoding:structure_xml` (`was: 503`,
+`now` a normal `200` content type, verdict `ok`); UNICEF itself read
+`healthy` at every cycle in this window, so that `was` value is stale
+leftover from a much older recorded difference, not a change in this
+window. No `broken` row in the matrix. One `capability_appeared` row
+(STATSNZ `auth:listing`) is the standing one first seen at cycle 60,
+confirmed present again, not re-reported.
+
+### FSO: degraded -> gateway_issue -> provider_down -> healthy (resolved)
+
+**Changed:** the FSO incident opened in the prior run's cycle-1790 entry
+did not resolve on the next cycle as hoped. It got worse before it got
+better: cycle 1791 read `gateway_issue`, cycle 1792 read `provider_down`,
+and cycle 1793 (current) is back to `healthy`, all checks passing.
+
+**Cycle saw, 1791 (`gateway_issue`):** gateway-path metadata failed with
+empty `Error: ` at 30055ms (the gateway's own call deadline). Gateway-path
+data succeeded (20553ms). Direct-path metadata, data and json all
+succeeded this cycle (19832ms, 19632ms, 18117ms) — slow, but inside the
+monitor's direct-path timeout. Because the direct path was clean and only
+the gateway path failed, the monitor classified this `gateway_issue`,
+meaning on its face a gateway-side bug.
+
+**Cycle saw, 1792 (`provider_down`):** gateway metadata failed again
+(30060ms). This time direct metadata, data and json all failed too, each
+with `ReadTimeout` at exactly 30012-30016ms (the monitor's direct-path
+timeout). Provider latency had climbed past both the gateway's and the
+monitor's patience, so the monitor correctly reclassified this
+`provider_down`.
+
+**Cycle saw, 1793 (`healthy`):** all five checks pass again.
+
+**Live recheck:** not applicable; the provider has already recovered per
+the monitor's own data, and this session's network allowlist still does
+not include FSO's host (`disseminate.stats.swiss` → `403 host_not_allowed`
+from the agent proxy, reconfirmed this run with ECB as a working control),
+so no independent live check could be made in either direction.
+
+**Classification:** provider-side, not a gateway bug. The `gateway_issue`
+reading at cycle 1791 looks at first like a gateway-side fault (direct
+path clean, gateway path failing), but read alongside cycle 1792 it is
+better explained as rising provider latency crossing the gateway's shorter
+call deadline before it crossed the monitor's direct-path deadline one
+cycle later. A real gateway bug would not have escalated into
+`provider_down` with the direct path failing identically. No code change
+indicated.
+
+**History:** first appeared at cycle 1790 (previous run), escalated for
+two more cycles, resolved at cycle 1793. Three consecutive non-healthy
+cycles (6 hours) is the longest FSO excursion on record since it was added
+as an endpoint; no prior flap of this duration is noted for FSO in this
+skill's known-flaps list.
+
+**Recommended action:** none required now; the provider has recovered on
+its own. Worth remembering FSO can run this slow for multiple cycles before
+recovering, so a single `degraded`/`gateway_issue` cycle for FSO is not yet
+grounds to suspect our own code.
+
+**Could not determine:** the root cause of the provider-side slowness
+(load, maintenance, network path to Switzerland); the monitor's own direct
+checks are the only visibility into FSO, and the host remains outside this
+routine's network allowlist.
+
 ## 2026-12-21T06:43Z - cycle 1790
 
 Previous state for comparison: `last_cycle_id` 1787, from this routine's own

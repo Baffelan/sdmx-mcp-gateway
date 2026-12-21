@@ -4,6 +4,79 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-21T00:43Z - cycle 1787
+
+Previous state for comparison: `last_cycle_id` 1784, from this routine's own
+prior run (commit `de50e9a`, already merged into `main`, same branch this run
+started from). Current cycle 1787, `stale: false`, `gateway_up: true`,
+`drift: []`. All 15 endpoints read `healthy` at cycle 1787, same as the
+recorded state at 1784. Scanned `/api/history?hours=48` across cycles
+1785-1787: one endpoint flapped and recovered. `/api/contracts` `changes`
+holds one was/now pair (ABS `encoding:structure_xml`, verdict `ok` both
+times, just the charset/version Content-Type parameter order swapping again,
+the same cosmetic noise noted in prior runs); not alerting on that. The one
+standing `capability_appeared` row (STATSNZ `auth:listing`) is unchanged from
+prior runs and not in this cycle's `changes` array. No `broken` row.
+
+### ILO: healthy -> degraded -> healthy (flap, already resolved)
+
+**Changed:** ILO read `healthy` at cycles 1784 and 1785, `degraded` at cycle
+1786 (`failing`: `direct metadata: HTTP 403`), and `healthy` again at cycle
+1787 (current).
+
+**Cycle saw (cycle 1786 detail, via `/api/cycle/1786`):** direct-path
+metadata check failed with `HTTP 403` after 2 attempts, 867ms elapsed.
+Direct-path data and json checks the same cycle both succeeded (200, 119
+obs). Gateway-path metadata and data checks the same cycle both succeeded
+(`ok: true`), just slow (7.7s and 27.9s respectively). So only ILO's own
+direct-serving edge rejected one request; the gateway's own path to ILO was
+never down, which is why the status read `degraded` and not `gateway_issue`
+or `provider_down`.
+
+**Live recheck (now):** `GET https://sdmx.ilo.org/rest/dataflow/ILO/DF_GED_XLU1_SEX_HHT_CHL_RT/latest`
+-> 200. Matches cycle 1787 already showing ILO healthy again.
+
+**Classification:** provider-side, transient (`degraded`, direct path
+403 then recovered, gateway path unaffected throughout).
+
+**History:** this matches ILO's known flap pattern (`sdmx.ilo.org` returning
+a one-off 403 on the direct path and then clearing on the next cycle), seen
+before at cycle 32 (data/json, this skill doc's own notes) and is consistent
+with that, not a new failure mode. ILO has been healthy for every other
+cycle in the last 48 hours scanned here.
+
+**Recommended action:** none. Single-cycle transient 403 on the direct path,
+already cleared, matches ILO's established flap signature exactly.
+
+**Could not determine:** why `sdmx.ilo.org` returned 403 for that one request
+(rate limiting, a transient edge/WAF rule, or momentary maintenance are all
+consistent with a single 403 that clears itself); the provider gives no
+detail in the response body for this to narrow further.
+
+### Carried-forward open items (not rechecked live this run; unchanged since the prior run's record)
+
+- Network allowlist doc gap: the skill's "Network access" list still predates
+  STATEC, NBB and FSO (`lustat.statec.lu`, `nsidisseminate-stat.nbb.be`,
+  `disseminate.stats.swiss`). Housekeeping, not an incident.
+- Branch `claude/sleepy-dijkstra-1odcgk` is still unmerged on `origin`: one
+  commit (`ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle
+  1624)`) sitting on a commit history that diverges from `main` far upstream
+  (its own log shows the repository's original pre-multi-endpoint commits,
+  not current `main`'s recent history), so it cannot be fast-forwarded or
+  cleanly merged as-is. Not deleted or force-pushed; flagging again for
+  someone to look at by hand.
+- Skill doc says ESTAT's `list_dataflows` timeout is 60s; the monitor's
+  actual `CALL_TIMEOUT_S` is 120s. Doc fix, not a finding.
+- Architectural facts assumed stable, not individually rechecked live this
+  run: ILO `/availableconstraint/` returns 500 (constraints via
+  `?references=all`, confirmed again at cycle 1786 above); ESTAT has no
+  practical constraint support; BIS/ILO/IMF `references:contentconstraint`
+  reads `ignored` (confirmed again for ILO at cycle 1786).
+- Monitor API limitation (standing): `/api/history` computes status without
+  contracts, so a contract-only degraded state never shows there, only in
+  `/api/status` and `/api/contracts`; `/api/contracts` only ever returns the
+  latest cycle, `/api/cycle/{id}` gives historical per-cycle contract detail.
+
 ## 2026-12-19T18:44Z - cycle 1772
 
 Previous state for comparison: `last_cycle_id` 1769, from this routine's own

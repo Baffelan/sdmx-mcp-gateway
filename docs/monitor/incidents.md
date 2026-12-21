@@ -4,6 +4,58 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-21T18:42Z - cycle 1796
+
+Previous state for comparison: `last_cycle_id` 1793, from this routine's own
+prior run (same branch, `claude/sleepy-dijkstra-d47e5u`, already merged into
+`main`). Current cycle 1796, `stale: false`, `gateway_up: true`, no drift.
+Scanned `/api/history?hours=48` across cycles 1794-1796 (the gap between
+runs). Fourteen of fifteen endpoints read `healthy` at every one of those
+cycles; only ILO moved. `/api/contracts` `changes` holds one was/now pair:
+ABS `encoding:structure_xml` (verdict `ok` both times, the same cosmetic
+charset/version Content-Type parameter order swap previously seen on ABS,
+OECD and ILO, not alerting). No `broken` row in the matrix. One
+`capability_appeared` row (STATSNZ `auth:listing`) is the standing one
+first seen at cycle 60, confirmed present again, not re-reported.
+
+### ILO: healthy -> provider_down -> healthy (resolved)
+
+**Changed:** ILO read `healthy` at cycle 1793, `provider_down` at cycle
+1794, then `healthy` again at cycles 1795 and 1796 (current). One
+non-healthy cycle, resolved before this run started; reporting per the
+flapping rule rather than discarding it.
+
+**Cycle saw, 1794 (`provider_down`):** every check failed with HTTP 403 -
+gateway metadata (`Client error '403 Forbidden' for url
+'https://sdmx.ilo.org/rest/dataflow/ILO/all/latest'`), gateway data probe,
+and all three direct checks (metadata, data, json). Both paths failing the
+same way is why the monitor classified this `provider_down` rather than
+`gateway_issue`.
+
+**Live recheck:** `GET https://sdmx.ilo.org/rest/dataflow/ILO/all/latest`
+now returns HTTP 200 with a normal structure document. Other providers
+(ECB, OECD) answered fine during the same check, so this session's network
+is not the suspect; the 403 was on ILO's side and has cleared.
+
+**Classification:** provider-side (`provider_down`, both gateway and
+direct paths failed identically; nothing to fix in gateway code).
+
+**History:** not new as a failure mode - ILO returning 403 on the direct
+paths and recovering within a cycle or two was previously seen (documented
+in this skill's flap notes, there citing direct data/json only; this
+occurrence also took gateway metadata and gateway data down, so the outage
+was briefly total rather than partial). This specific occurrence (cycle
+1794) is new; it had not appeared in the window this routine already
+reported on through cycle 1793.
+
+**Recommended action:** none. One cycle, fully resolved by the time this
+run started, same shape as prior ILO 403 episodes. Worth continuing to
+watch for a cycle where it does not clear on its own.
+
+**Could not determine:** why ILO returned 403 for roughly a two-hour
+window (rate limiting, a maintenance window, or an upstream block) - no
+direct signal from ILO about the cause is available to this routine.
+
 ## 2026-12-21T12:43Z - cycle 1793
 
 Previous state for comparison: `last_cycle_id` 1790, from this routine's own

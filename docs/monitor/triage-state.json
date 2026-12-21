@@ -1,7 +1,7 @@
 {
-  "last_cycle_id": 1790,
-  "last_cycle_started_at": "2026-12-21T05:40:23+00:00",
-  "last_run": "2026-12-21T06:43Z",
+  "last_cycle_id": 1793,
+  "last_cycle_started_at": "2026-12-21T11:40:23+00:00",
+  "last_run": "2026-12-21T12:43Z",
   "baseline_established": true,
   "alerted": true,
   "endpoint_status_at_last_run": {
@@ -10,7 +10,7 @@
     "ECB": "healthy",
     "ESTAT": "healthy",
     "FBOS": "healthy",
-    "FSO": "degraded",
+    "FSO": "healthy",
     "ILO": "healthy",
     "IMF": "healthy",
     "NBB": "healthy",
@@ -22,13 +22,14 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "FSO: healthy -> degraded at cycle 1790 (gateway metadata empty Error, direct data/json ReadTimeout, all five checks landing 25.9-30.2s near the monitor's call deadline, one check per path still succeeding). Live recheck blocked by this session's own network allowlist (disseminate.stats.swiss not reachable, 403 host_not_allowed), confirmed not a general network fault. Leaning transient provider slowness, not a gateway bug. Watch next cycle. Reported in docs/monitor/incidents.md 2026-12-21T06:43Z entry.",
-    "Housekeeping (actionable, recommended, now with a live-blocked recheck as evidence): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, disseminate.stats.swiss). This run hit the gap directly while trying to recheck FSO live. Still outstanding.",
-    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', sitting on a commit history that diverges from main far upstream and cannot be cleanly merged as-is). Still present; not rechecked further this run.",
+    "FSO: resolved. Escalated degraded (cycle 1790, previously reported) -> gateway_issue (1791, gateway metadata only, direct clean) -> provider_down (1792, gateway and direct metadata/data/json all failing near the respective timeouts) -> healthy (1793, current). Three non-healthy cycles (6h) is the longest FSO excursion on record. Classified provider-side throughout: rising provider latency crossing the gateway's shorter deadline before crossing the monitor's direct-path deadline, not a gateway bug. Live recheck not possible either way (disseminate.stats.swiss still outside this session's network allowlist). Reported in docs/monitor/incidents.md 2026-12-21T12:43Z entry. No further action.",
+    "Housekeeping (actionable, recommended, now reconfirmed a second run in a row): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, disseminate.stats.swiss). Still outstanding.",
+    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', sitting on a commit history that diverges from main far upstream and cannot be cleanly merged as-is). Reconfirmed still present this run (git ls-remote); not rechecked further.",
     "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s (monitor/main.py, monitor/cycle.py, monitor/checks_gateway.py all default to 120.0). Worth correcting the skill doc's number; does not affect any finding in this run.",
     "Architectural facts, not incidents, assumed stable: ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped). Not rechecked live this run.",
-    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1790 (confirmed in the /api/contracts matrix this run, not in the changes array). Not re-reported since no new change.",
+    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1793 (confirmed in the /api/contracts matrix this run, not in the changes array). Not re-reported since no new change.",
     "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead.",
-    "Cosmetic, recurring: encoding:structure_xml Content-Type parameter order flip (charset vs version first) continues to recur, this time on OECD (/api/contracts changes this run; was previously seen on ABS). Verdict stays ok. Not a stable per-provider trait; not alerting."
+    "Cosmetic, recurring: encoding:structure_xml Content-Type parameter order flip (charset vs version first) continues to recur, this time on ILO (/api/contracts changes this run; previously seen on ABS and OECD). Verdict stays ok. Not a stable per-provider trait; not alerting.",
+    "UNICEF encoding:structure_xml 'changes' entry this run showed was:503 now:200-with-content-type, but UNICEF read healthy at every cycle in the scanned window (1787-1793); that 'was' value is a stale leftover from a much older recorded difference, not a new event. Not alerting; noting in case the contracts diff mechanism's staleness is itself worth fixing someday."
   ]
 }

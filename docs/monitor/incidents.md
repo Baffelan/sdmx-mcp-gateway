@@ -4,6 +4,74 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-21T06:43Z - cycle 1790
+
+Previous state for comparison: `last_cycle_id` 1787, from this routine's own
+prior run (commit `e747b5d`, already merged into `main`, same branch this
+run started from). Current cycle 1790, `stale: false`, `gateway_up: true`.
+Scanned `/api/history?hours=48` across cycles 1788-1790: both intermediate
+cycles (1788, 1789) read `healthy` on every endpoint; only the current cycle
+shows a change. `/api/contracts` `changes` holds one was/now pair (OECD
+`encoding:structure_xml`, verdict `ok` both times, the same cosmetic
+charset/version Content-Type parameter order swap noted on ABS in the prior
+run); not alerting on that. No `broken` or `capability_appeared` row in this
+cycle's matrix.
+
+### FSO: healthy -> degraded
+
+**Changed:** FSO read `healthy` at every cycle in the 48h history window
+(1776-1789) and `degraded` at cycle 1790 (current), `failing`: `gateway
+metadata: Error:`, `direct data: ReadTimeout:`, `direct json: ReadTimeout:`.
+
+**Cycle saw:** gateway-path metadata failed with an empty `Error: ` after 2
+attempts, 30059ms elapsed (at the monitor's call deadline). Gateway-path
+data succeeded (200, 435 obs, 30210ms, cutting it close to the same
+deadline). Direct-path metadata succeeded (200, 25878ms, also close to the
+deadline). Direct-path data and json both failed with `ReadTimeout` after 2
+attempts each, 30013ms and 30015ms.
+
+**Live recheck:** could not determine. This session's network allowlist
+does not include FSO's host (`disseminate.stats.swiss`); the connection was
+rejected by the agent proxy before reaching the provider (`403
+host_not_allowed`). This matches the standing housekeeping item from the
+prior run's `open_items` (the skill's documented allowlist predates
+FSO/STATEC/NBB). Confirmed the rejection is this session's own
+configuration, not a general network fault: the same check against
+`data-api.ecb.europa.eu` and `stats-sdmx-disseminate.pacificdata.org`
+succeeded in this session.
+
+**Classification:** mixed signal, leaning provider-side. Every one of the
+five checks landed at or near the monitor's call deadline (all between
+25.9s and 30.2s), on both the gateway and direct paths, with one check on
+each path actually succeeding. That pattern (near-uniform slowness crossing
+both paths, not a single clean failure) looks like the FSO provider itself
+running slow or under load right now, not a gateway-side bug: `gateway
+issue` would need the direct path clean, and here direct data and json
+failed too.
+
+**History:** new as of cycle 1790; healthy for the preceding 14 cycles (28h,
+the full history window available). No prior flap recorded for FSO.
+
+**Recommended action:** watch the next cycle before filing anything further;
+one cycle at the timeout boundary across both paths is consistent with
+transient provider slowness, not an established failure mode.
+
+**Could not determine:** whether this resolves on its own, since the live
+recheck here was blocked by this session's own network configuration rather
+than by FSO; also could not determine, since the previous run noted this
+same allowlist gap without taking any action, whether that gap has been
+raised with whoever manages the environment's network settings.
+
+**Carried forward from prior open_items, not rechecked live this run:**
+housekeeping branch `claude/sleepy-dijkstra-1odcgk` (one unmerged commit,
+diverges from `main` far upstream) still sits on `origin` unmerged; the
+skill doc's ESTAT timeout figure (60s, actually 120s per
+`monitor/main.py`/`monitor/cycle.py`/`monitor/checks_gateway.py`) is still
+uncorrected; STATSNZ `auth:listing` `capability_appeared` is still present
+in the matrix, unchanged; ILO's `/availableconstraint/` 500 and
+`references:contentconstraint` `ignored` reads are architectural facts, not
+incidents.
+
 ## 2026-12-21T00:43Z - cycle 1787
 
 Previous state for comparison: `last_cycle_id` 1784, from this routine's own

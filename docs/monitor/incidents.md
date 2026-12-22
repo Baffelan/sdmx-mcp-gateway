@@ -4,6 +4,70 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-22T00:44Z - cycle 1799
+
+Previous state for comparison: `last_cycle_id` 1796, from this routine's own
+prior run (same branch name pattern, `claude/sleepy-dijkstra-oios4s`, already
+merged into `main`). Current cycle 1799, `stale: false`, `gateway_up: true`,
+no drift. Scanned `/api/history?hours=48` across cycles 1797-1799 (the gap
+between runs). Cycles 1797 and 1798 read `healthy` on all fifteen endpoints;
+only cycle 1799 (current) moved, and only ILO. `/api/contracts` `changes`
+holds one was/now pair, ILO `encoding:structure_xml` (verdict `ok` both
+times) - the same recurring Content-Type parameter-order flip already noted
+as cosmetic and not alerted on. The standing STATSNZ `auth:listing`
+`capability_appeared` is still present in the matrix, unchanged since cycle
+60; not re-reported.
+
+**Changed:** ILO healthy (cycles 1796-1798) -> `gateway_issue` at cycle 1799
+(current, first occurrence of this failure mode for ILO in the 48h window).
+
+**Cycle saw:** gateway metadata check passed (12476ms). Gateway data check
+(`probe_data_url` via `gateway_data_check`, called with a 30s timeout) failed
+on the retried (second) attempt after 31847ms: `probe status: error; Network
+or transport error - provider unreachable`. All three direct checks passed:
+metadata 200 (1028ms), data 200 with 119 observations (39930ms, needed a
+retry), json 200 (32424ms).
+
+**Live recheck:** fetched ILO's pinned data query
+(`https://sdmx.ilo.org/rest/data/ILO,DF_GED_XLU1_SEX_HHT_CHL_RT/ITA.....?firstNObservations=1`)
+directly just now: HTTP 200 in 18.1s. In the same check, ECB answered in
+10.6s and OECD in 0.7s, so the network this routine runs on is not the
+problem.
+
+**Classification:** `gateway_issue` per the monitor (direct path OK, gateway
+path failing) - ours to account for, not ILO's, though the root cause is
+ILO's own latency rather than a bug in our logic. `monitor/cycle.py` calls
+`gateway_data_check(gw, ep, timeout_s)` with a fixed `timeout_s=30.0`
+(`monitor/checks_gateway.py:169`), which becomes the `timeout_ms` argument to
+the gateway's `probe_data_url` tool. The gateway passes that value straight
+through to `SDMXProgressiveClient.fetch_data_probe`
+(`sdmx_progressive_client.py:277-310`) as the httpx request timeout; any
+client-side timeout there comes back as `(0, "")`, which
+`tools/probing_tools.py:443-444` renders as "Network or transport error -
+provider unreachable" - indistinguishable from a genuine connection failure.
+ILO's data endpoint needed 39930ms in the monitor's own direct check this
+same cycle and 18.1s in my live recheck moments later: both close to or over
+the 30s budget the gateway probe is held to, with no provider-specific
+margin. This is a timing-margin mismatch between the monitor's fixed 30s
+gateway-probe timeout and ILO's known latency, not a connectivity outage.
+
+**History:** new as of cycle 1799; ILO was healthy at every prior cycle back
+through at least 1793 (its last unrelated flap, HTTP 403, resolved at cycle
+1795, already reported). This is a different failure shape from that one:
+a timeout read as unreachable, not a 403.
+
+**Recommended action:** watch the next cycle (due around 2026-12-22T01:40Z);
+if ILO clears back to `healthy` on its own this is provider latency
+variance under a tight budget, consistent with the live recheck. If this
+`gateway_issue`/timeout shape recurs on ILO, consider a per-endpoint timeout
+override for known-slow providers (ILO's direct checks already run under the
+monitor's 120s `call_timeout_s`, which has headroom this 30s probe budget
+does not).
+
+**Could not determine:** whether ILO's response time at 23:40-23:43Z was an
+isolated latency spike or has shifted upward in a way that will make this
+recur on a 30s budget; one cycle is not enough to tell.
+
 ## 2026-12-21T18:42Z - cycle 1796
 
 Previous state for comparison: `last_cycle_id` 1793, from this routine's own

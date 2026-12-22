@@ -1,7 +1,7 @@
 {
-  "last_cycle_id": 1796,
-  "last_cycle_started_at": "2026-12-21T17:40:23+00:00",
-  "last_run": "2026-12-21T18:42Z",
+  "last_cycle_id": 1799,
+  "last_cycle_started_at": "2026-12-21T23:40:23+00:00",
+  "last_run": "2026-12-22T00:44Z",
   "baseline_established": true,
   "alerted": true,
   "endpoint_status_at_last_run": {
@@ -11,7 +11,7 @@
     "ESTAT": "healthy",
     "FBOS": "healthy",
     "FSO": "healthy",
-    "ILO": "healthy",
+    "ILO": "gateway_issue",
     "IMF": "healthy",
     "NBB": "healthy",
     "OECD": "healthy",
@@ -22,13 +22,13 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "ILO: resolved. Flapped healthy (cycle 1793) -> provider_down (1794, HTTP 403 on gateway metadata, gateway data probe, and all three direct checks) -> healthy (1795, current through 1796). One non-healthy cycle (2h). Live recheck of https://sdmx.ilo.org/rest/dataflow/ILO/all/latest returned 200; other providers (ECB, OECD) answered fine in the same check, ruling out this session's own network. Classified provider-side (provider_down: both paths failed identically). Cause (rate limit, maintenance, upstream block) could not be determined. Reported in docs/monitor/incidents.md 2026-12-21T18:42Z entry. No further action.",
+    "ILO: open, not yet resolved as of this run. healthy (cycles 1796-1798) -> gateway_issue (1799, current). Gateway data probe timed out at 31847ms against a fixed 30s budget (monitor/checks_gateway.py:169, monitor/cycle.py timeout_s=30.0) while ILO's own direct data check needed 39930ms this same cycle and my live recheck needed 18.1s. Classified gateway_issue by the monitor (direct OK, gateway failing), but root cause looks like provider latency exceeding the probe's fixed timeout, not a code bug or an outage. ECB and OECD answered fine in the same live recheck, ruling out this session's own network. Reported in docs/monitor/incidents.md 2026-12-22T00:44Z entry. Next run should check whether ILO is back to healthy at cycle 1800+ and whether this failure shape (timeout misread as 'unreachable') recurs; if it does, a per-endpoint gateway-probe timeout override for known-slow providers is the fix to propose, not a change to the gateway's actual client code.",
     "Housekeeping (actionable, recommended, still outstanding over multiple runs): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, disseminate.stats.swiss).",
     "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', sitting on a commit history that diverges from main far upstream and cannot be cleanly merged as-is). Not rechecked this run; last confirmed present at cycle 1793.",
     "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s (monitor/main.py, monitor/cycle.py, monitor/checks_gateway.py all default to 120.0). Worth correcting the skill doc's number; does not affect any finding in this run.",
     "Architectural facts, not incidents, assumed stable: ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped). Not rechecked live this run.",
-    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1796 (confirmed in the /api/contracts matrix this run, not in the changes array). Not re-reported since no new change.",
+    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1799 (confirmed in the /api/contracts matrix this run, not in the changes array). Not re-reported since no new change.",
     "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead.",
-    "Cosmetic, recurring: encoding:structure_xml Content-Type parameter order flip (charset vs version first) continues to recur, this time on ABS (/api/contracts changes this run; previously seen on ABS, OECD and ILO). Verdict stays ok. Not a stable per-provider trait; not alerting."
+    "Cosmetic, recurring: encoding:structure_xml Content-Type parameter order flip (charset vs version first) continues to recur, this time on ILO (/api/contracts changes this run; previously seen on ABS, OECD and ILO). Verdict stays ok. Not a stable per-provider trait; not alerting."
   ]
 }

@@ -4,6 +4,70 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-22T12:42Z - cycle 1805
+
+Previous state for comparison: `last_cycle_id` 1802, `endpoint_status_at_last_run`
+all fifteen endpoints `healthy`, from this routine's own prior run (branch
+`claude/sleepy-dijkstra-w1b2fr`, same branch this run resumed on; not yet
+merged into `main` at the time this run started). Current cycle 1805,
+`stale: false`, `gateway_up: true`, no drift. Scanned `/api/history?hours=48`
+across cycles 1803-1805 (the gap between runs): all fifteen endpoints read
+`healthy` with no `failing` entries at every cycle in that window, including
+1805. `/api/status` for the current cycle, however, shows ECB as `degraded`
+("API contract broken: errors:missing_artefact") - this is the documented
+monitor limitation that `/api/history` computes status without contracts, so
+a contract-only degraded state never appears there, only in `/api/status`
+and `/api/contracts`.
+
+**Changed:** ECB contract `errors:missing_artefact` `ok` (404, cycles 1803
+and 1804) -> `broken` (504, cycle 1805, current). `/api/contracts` `changes`
+confirms the was/now pair: expected `404`, observed `504`, `spec_verdict:
+deviates`. Also present in `changes`: ABS `encoding:structure_xml`
+Content-Type parameter-order flip (charset before version now, version
+before charset previously), verdict stays `ok` - the same recurring cosmetic
+issue already noted (previously seen on ABS, OECD and ILO); not alerting.
+
+**Cycle saw:** the `errors:missing_artefact` check requests
+`https://data-api.ecb.europa.eu/service/dataflow/ECB/NONEXISTENT_XYZ_2026/latest`
+directly (not through the gateway) and expects 404. At cycle 1805 it took
+10195ms and returned HTTP 504. Every other ECB check in the same cycle
+passed: gateway metadata (1204ms), gateway data (707ms, 2 observations),
+direct metadata (1024ms, 200), direct data (4349ms, 200, 1 observation),
+direct json (18042ms, 200, slow but ok). Eleven of twelve other ECB contract
+assertions stayed `ok`.
+
+**Live recheck:** fetched the same missing-artefact URL directly, three
+times just now: HTTP 404 in 1.9s, 0.7s, 0.4s, with the expected
+`{"detail":"No results found." ...}` body each time. Already recovered, and
+consistent with cycles 1803-1804 before the blip.
+
+**Classification:** contract-level `broken` for one assertion only; every
+other ECB check (gateway and direct, metadata and data) passed in the same
+cycle, so this is not `provider_down` or `gateway_issue` by the monitor's
+endpoint-status vocabulary - it shows up as ECB `degraded` in `/api/status`
+for this one contract. Provider-side: the live recheck got a correct 404
+immediately after, so nothing on our end changed and no gateway code path is
+implicated (this check does not run through the gateway).
+
+**History:** new as of cycle 1805; cycles 1803 and 1804 (checked via
+`/api/cycle/{id}`) both read `ok`/404/conforms for this exact assertion.
+This is not the ECB failure shape already noted as resolved ("ECB is no
+longer a known failure" - the old HTTP 406 Accept-header issue); it is a
+different assertion (`errors:missing_artefact`, not the SDMx-CSV data path)
+and a different symptom (504, not 406).
+
+**Recommended action:** no code change; treat as a single transient 504 from
+ECB's own infrastructure on one slow request (10.2s before the 504, well
+above this check's other-cycle latencies of 350-521ms). Worth watching for a
+second `errors:missing_artefact` 504 in the next few cycles - one blip on a
+single request carries little weight, but a recurrence would suggest ECB's
+error path is becoming slow or unreliable under some condition rather than a
+one-off.
+
+**Could not determine:** what caused the one 504 on ECB's side at that
+moment (rate limiting, backend latency spike, or an unrelated transient
+fault); the monitor exposes no further detail on that single request.
+
 ## 2026-12-22T06:43Z - cycle 1802
 
 Previous state for comparison: `last_cycle_id` 1799, `endpoint_status_at_last_run`

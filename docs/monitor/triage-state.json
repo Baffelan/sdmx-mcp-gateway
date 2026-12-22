@@ -1,13 +1,13 @@
 {
-  "last_cycle_id": 1802,
-  "last_cycle_started_at": "2026-12-22T05:40:23+00:00",
-  "last_run": "2026-12-22T06:43Z",
+  "last_cycle_id": 1805,
+  "last_cycle_started_at": "2026-12-22T11:40:23+00:00",
+  "last_run": "2026-12-22T12:42Z",
   "baseline_established": true,
   "alerted": true,
   "endpoint_status_at_last_run": {
     "ABS": "healthy",
     "BIS": "healthy",
-    "ECB": "healthy",
+    "ECB": "degraded",
     "ESTAT": "healthy",
     "FBOS": "healthy",
     "FSO": "healthy",
@@ -22,13 +22,14 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "ILO: resolved as of this run. The prior open item (gateway_issue at cycle 1799, a gateway probe timeout) was followed by a new, different failure at cycle 1800: provider_down, every ILO check (gateway and direct, metadata and data) returned HTTP 403 for that one cycle, with ten of twelve contract assertions flipping to broken. Fully recovered by cycle 1801 and still healthy at cycle 1802 (current), confirmed live. Reported in docs/monitor/incidents.md 2026-12-22T06:43Z entry. Could not determine whether the 403 block was caused by the gateway's own retries during the preceding 1799 timeout (e.g. ILO rate-limiting the source IP) or an unrelated event. Worth watching for a third distinct ILO failure shape in the next few cycles; two different failure modes in three consecutive cycles is unusual even for this provider.",
+    "ECB: contract assertion errors:missing_artefact flipped ok (404) -> broken (504) at cycle 1805, one cycle only; cycles 1803-1804 were ok. Every other ECB check (gateway and direct, metadata and data) passed in the same cycle. Live recheck just after: 404 three times in a row, already recovered. Reported in docs/monitor/incidents.md 2026-12-22T12:42Z entry. Could not determine what caused the single 504 on ECB's side. Worth watching for a second errors:missing_artefact 504 in the next few cycles; a recurrence would upgrade this from a one-off blip to a real pattern. Not the old ECB 406/Accept-header issue (already resolved, different assertion and symptom).",
+    "ILO: resolved, no new occurrence since cycle 1800 (healthy through 1801-1805). Prior incident already reported; no longer an open item as of this run.",
     "Housekeeping (actionable, recommended, still outstanding over multiple runs): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, disseminate.stats.swiss).",
-    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', sitting on a commit history that diverges from main far upstream and cannot be cleanly merged as-is). Not rechecked this run; last confirmed present at cycle 1793.",
+    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', sitting on a commit history that diverges from main far upstream and cannot be cleanly merged as-is). Confirmed still present this run (git ls-remote).",
     "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s (monitor/main.py, monitor/cycle.py, monitor/checks_gateway.py all default to 120.0). Worth correcting the skill doc's number; does not affect any finding in this run.",
     "Architectural facts, not incidents, assumed stable: ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped). Not rechecked live this run.",
-    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1802 (confirmed in the /api/contracts matrix this run, not in the changes array). Not re-reported since no new change.",
-    "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead.",
-    "Cosmetic, recurring: encoding:structure_xml Content-Type parameter order flip (charset vs version first) continues to recur, this time on ABS (/api/contracts changes this run; previously seen on ABS, OECD and ILO). Verdict stays ok. Not a stable per-provider trait; not alerting."
+    "STATSNZ auth:listing capability_appeared, first seen cycle 60, still present at cycle 1805 (confirmed in the /api/contracts matrix this run, not in the changes array). Not re-reported since no new change.",
+    "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead. This exact limitation is why ECB read healthy in /api/history this run while /api/status showed degraded.",
+    "Cosmetic, recurring: encoding:structure_xml Content-Type parameter order flip (charset vs version first) recurred again this run, this time on ABS (/api/contracts changes this run; previously seen on ABS, OECD and ILO). Verdict stays ok. Not a stable per-provider trait; not alerting."
   ]
 }

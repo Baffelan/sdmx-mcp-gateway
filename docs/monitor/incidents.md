@@ -4,6 +4,68 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-22T06:43Z - cycle 1802
+
+Previous state for comparison: `last_cycle_id` 1799, `endpoint_status_at_last_run`
+ILO `gateway_issue` (open item), from this routine's own prior run (branch
+`claude/sleepy-dijkstra-uybrsc`, already merged into `main`). Current cycle
+1802, `stale: false`, `gateway_up: true`, no drift. Scanned
+`/api/history?hours=48` across cycles 1798-1802 (the gap between runs).
+Fourteen of fifteen endpoints read `healthy` at every cycle in that window.
+ILO flapped three times in a row: `healthy` (1798) -> `gateway_issue` (1799,
+already reported last run) -> `provider_down` (1800, new) -> `healthy` (1801
+onward, including current cycle 1802).
+
+**Changed:** ILO `gateway_issue` (last reported status) -> `healthy` (now),
+with an intermediate `provider_down` cycle in between that the previous run
+could not have seen.
+
+**Cycle saw (1800, the new intermediate failure):** every ILO check failed
+with HTTP 403: gateway metadata (985ms, 2 attempts), gateway data
+(`probe status: error; HTTP 403 from provider.`), direct metadata, direct
+data, and direct json all returned 403 directly from `sdmx.ilo.org`. The
+monitor derived `provider_down` ("metadata failing on both the gateway and
+the direct path"). Ten of twelve ILO contract assertions flipped to
+`broken` for this one cycle, including `auth:listing` ("provider now demands
+credentials"). By cycle 1801 all five ILO checks passed again and every
+contract assertion that had broken returned to its prior verdict; cycle 1802
+(current) is the same.
+
+**Live recheck:** fetched ILO's dataflow listing
+(`https://sdmx.ilo.org/rest/dataflow/ILO/all/latest`) directly just now: HTTP
+200 in 2.3s. In the same check, ECB (0.8s) and OECD (0.3s) both answered
+fine, so the network this routine runs on is not the problem, and ILO itself
+is not currently blocking anything.
+
+**Classification:** `provider_down` per the monitor at cycle 1800 (both
+direct and gateway paths failed identically with 403) - provider-side, not a
+gateway bug. The symmetric 403 across every path, including the direct path
+this routine just confirmed works fine two hours later, looks like a
+temporary IP-level block or rate limit on ILO's side rather than a real
+outage of the service.
+
+**History:** new failure shape for ILO. The skill's known-flap precedent
+("ILO: HTTP 403 on direct data and json at cycle 32, recovered") covers a
+narrower case (two of five checks); this time all five checks and ten of
+twelve contracts went down together for exactly one cycle, then fully
+recovered. Combined with the preceding cycle 1799 `gateway_issue` (a gateway
+probe timeout, already reported), ILO had three different states in three
+consecutive cycles (1799, 1800, 1801) before settling back to healthy.
+
+**Recommended action:** no code change needed; both failures were transient
+and provider-side or provider-latency-side, and the gateway's own behavior
+was correct in each (reporting what each path actually returned). Worth
+watching whether ILO strings together another 403 block in the next window -
+two different failure shapes in three consecutive cycles is unusual even for
+a provider with known flakiness, and could indicate ILO is enforcing a new
+rate limit against the probing traffic (ours or the monitor's).
+
+**Could not determine:** whether the cycle 1800 403 block was triggered by
+the gateway's own retries during the cycle 1799 timeout (e.g. ILO
+temporarily rate-limiting the source IP after repeated slow/retried
+requests), or an unrelated event on ILO's side. The monitor's history does
+not expose request-level detail far enough to tell.
+
 ## 2026-12-22T00:44Z - cycle 1799
 
 Previous state for comparison: `last_cycle_id` 1796, from this routine's own

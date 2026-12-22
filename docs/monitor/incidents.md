@@ -4,6 +4,99 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-22T18:44Z - cycle 1808
+
+Previous state for comparison: `last_cycle_id` 1805, `endpoint_status_at_last_run`
+all fifteen endpoints `healthy` except ECB `degraded`, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-e3spwi`, this same branch; its commit
+for cycle 1805 was still unmerged into `main` when this run started). Current
+cycle 1808, `stale: false`, `gateway_up: true`, no drift. Scanned
+`/api/history?hours=48` across cycles 1806-1808 (the gap between runs).
+
+**Changed:** two separate flaps in the gap, both already recovered, plus a new
+ECB contract break current as of this cycle.
+
+1. ILO `healthy` -> `degraded` (cycle 1806) -> `healthy` (cycle 1807 onward,
+   including now).
+2. ECB `healthy` (cycle 1806) -> `degraded` (cycle 1807, checks-based) ->
+   `healthy` by checks (cycle 1808) but `degraded` again in `/api/status` for a
+   different reason: contract `references:contentconstraint` `ok` (200) ->
+   `broken` (504), confirmed in `/api/contracts` `changes` (`spec_verdict:
+   deviates`).
+
+Also present in `/api/contracts` `changes`, verdict staying `ok`: ILO and OECD
+`encoding:structure_xml` Content-Type parameter-order flip (charset before
+version now) - the same recurring cosmetic issue already noted (previously
+seen on ABS, OECD and ILO); not alerting.
+
+**Cycle saw:**
+- Cycle 1806, ILO: `direct metadata` HTTP 403, 4752ms. Every other ILO check
+  (gateway metadata, gateway data, direct data, direct json) passed the same
+  cycle.
+- Cycle 1807, ECB: `gateway data` failed ("probe status: error; Network or
+  transport error - provider unreachable", 44323ms) and `direct json` failed
+  (`ReadTimeout:`, 30805ms). Gateway metadata, direct metadata and direct data
+  all passed the same cycle.
+- Cycle 1808, ECB: the `references:contentconstraint` contract check (direct
+  request to ECB with `?references=contentconstraint`) took 10191ms and
+  returned HTTP 504, expected 200. Every other ECB check and the other eleven
+  contract assertions passed the same cycle (checks-only status for 1808 in
+  `/api/history` reads `healthy`, `failing: []` - this is the documented
+  monitor limitation where `/api/history` excludes contracts).
+
+**Live recheck:** just now, direct to each provider:
+- ILO `dataflow/ILO` metadata: HTTP 200 three times in a row, 2.2-2.4s each.
+- ECB `dataflow/ECB/EXR?references=contentconstraint`: HTTP 200 three times in
+  a row, 0.6-1.0s each.
+- ECB base dataflow listing: HTTP 200, 0.7s.
+- Other providers (OECD, IMF) answered normally in the same window, so the
+  network this routine runs on is not implicated in either flap.
+
+All three recovered well before this recheck; nothing is currently failing.
+
+**Classification:** all provider-side.
+- ILO cycle 1806: `degraded` (mixed checks, one failing) - the same chronic
+  HTTP 403 pattern on the direct path already documented across several prior
+  runs (most recently cycles 1799-1802). Not `gateway_issue`: the failure is
+  on `direct`, not the gateway path.
+- ECB cycle 1807: `degraded` (mixed checks) - both a gateway-mediated check
+  and a direct-path check failed with timeout/network-error shapes in the same
+  cycle, which points at ECB's own infrastructure being slow or briefly
+  unreachable rather than a gateway code bug (the direct path failed too,
+  independently of the gateway).
+- ECB cycle 1808: contract-level `broken` for one assertion only; every other
+  ECB check passed, so this does not read as `provider_down` or
+  `gateway_issue` in the monitor's endpoint-status vocabulary - it is the
+  `references=contentconstraint` probe (a direct request, not through the
+  gateway) timing out once.
+
+**History:** ILO's 1806 blip is new as of that cycle but is the same chronic
+403 shape seen repeatedly before (cycles 1800, 1794, 1793, 1032, and the
+pre-existing "HTTP 403 on direct data and json at cycle 32" note); this run
+does not change that classification. ECB's 1807 network-error/timeout pair and
+1808 contract 504 are both new as of their cycles - cycles 1803-1806 (checked
+via `/api/history`) show ECB clean throughout, and this is a different
+assertion and a different symptom from the cycle 1805 `errors:missing_artefact`
+504 noted as a one-off in the previous entry (that assertion has stayed `ok`
+through 1806-1808, so it did not recur).
+
+**Recommended action:** no code change. Keep watching ECB specifically: this
+is now the second distinct 504-after-~10-30s-latency shape from ECB's own
+infrastructure within two runs (cycle 1805's `errors:missing_artefact` and
+cycle 1808's `references:contentconstraint`), on top of a genuine
+network-error/timeout cycle in between (1807). Individually each is a
+plausible one-off; together across three consecutive runs they are starting
+to look like ECB having intermittent backend slowness under some condition.
+One more occurrence of any kind of ECB 504/timeout in the next run or two
+would be worth escalating from "watch" to treating ECB as newly flaky. ILO's
+403 flap needs no new action; it is already the subject of several prior
+entries and continues to self-recover within one cycle every time.
+
+**Could not determine:** what causes either provider's transient failures
+(rate limiting, backend load, or network path issues on their side); the
+monitor exposes no further detail on individual requests beyond what is
+quoted above.
+
 ## 2026-12-22T12:42Z - cycle 1805
 
 Previous state for comparison: `last_cycle_id` 1802, `endpoint_status_at_last_run`

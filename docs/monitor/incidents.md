@@ -4,6 +4,98 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-23T06:44Z - cycle 1814
+
+Previous state for comparison: `last_cycle_id` 1811, `endpoint_status_at_last_run`
+all fifteen endpoints `healthy` except ILO `degraded`, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-f8dtw4`, this same branch). Current
+cycle 1814, `stale: false`, `gateway_up: true`, `drift: []`. Scanned
+`/api/history?hours=48` across cycles 1812-1814 (the gap between runs).
+
+**Changed:** two status changes.
+
+1. ILO `degraded` -> `healthy`. The all-three-direct-checks 403 block reported
+   last run (cycle 1811) cleared at cycle 1812 and ILO has stayed clean through
+   1812, 1813 and 1814. No new occurrence this run. Already resolved; no
+   further action.
+2. ECB `healthy` -> `gateway_issue` at cycle 1814 (the latest cycle; 1812 and
+   1813 were clean). Single failing check: `gateway data: probe status: error;
+   Network or transport error — provider unreachable`. Direct metadata, direct
+   data and direct json all passed at HTTP 200 the same cycle, which is why the
+   monitor classifies this `gateway_issue` rather than `provider_down`.
+
+**Cycle saw (ECB):** gateway data probe failed with the generic transport-error
+message; gateway metadata passed. Direct metadata/data/json all `200`.
+`/api/contracts` `changes` also shows ECB `references:all` moved `200` -> `500`
+this cycle, verdict `broken`, `spec_verdict: deviates` (direct path, hit
+independently of the gateway probe above).
+
+**Live recheck (2026-12-23T06:43Z, shortly after reading the cycle):** direct
+`references=all` on `dataflow/ECB/EXR/latest` -> `200`, but slow: ~11s, versus
+~0.7s for the `references=none` baseline on the same URL. Direct `references=all`
+is healthy again by the time of this recheck; the 500 did not persist. This
+routine has no way to re-run the gateway's own `probe_data_url` call against
+ECB (the gateway host is outside this environment's network allowlist), so the
+gateway-side failure itself could not be independently reproduced, only the
+direct provider path, which is clean now.
+
+**Classification:** `gateway_issue` for the data-probe failure (monitor's own
+label; direct path was fine, so this is "ours" by the gateway_issue/provider_down
+distinction) paired with a `broken` contract that is provider-side
+(`references:all` 500 on a direct, non-gateway request). Both cleared by the
+time of this live recheck.
+
+**New or chronic:** chronic. This exact error string
+(`gateway data: probe status: error; Network or transport error — provider
+unreachable`) on ECB has recurred repeatedly over months (most recently cycle
+1807, two days ago, also self-resolving by the next cycle; many earlier
+occurrences are logged further back in this file, e.g. cycles 1294-1295,
+1299, 1301). `tools/probing_tools.py`'s generic transport-error message means
+every occurrence looks identical regardless of the underlying cause (timeout,
+reset, DNS blip), so this entry cannot say whether this is the same root cause
+as those earlier ones or a new one that happens to produce the same message.
+The ECB `references:all` 500 is a separate signal from the same cycle; it is
+not the same assertion as the three ECB issues noted lapsed last run
+(`errors:missing_artefact` 404->504 at cycle 1805, data/json timeouts at 1807,
+`references:contentconstraint` 200->504 at 1808), so this is a new occurrence of
+ECB intermittency, not a continuation of that specific watch item.
+
+**Recommended action:** no code change; watch the next cycle. Both the gateway
+probe error and the references:all 500 are single-cycle and already clear on
+live recheck. If the same error string recurs again within the next few
+cycles, or if the 500 does not clear on a direct recheck next time, that would
+be the point to look at `tools/probing_tools.py:443-444`'s swallowed-exception
+path for what exception class is actually being caught, since the message
+itself gives no diagnostic detail.
+
+**Could not determine:** the underlying exception class or root cause behind
+"Network or transport error — provider unreachable" (the message itself
+discards that detail); whether this cycle's gateway-probe failure and the
+references:all 500 share a cause or are two independent blips that happened to
+land in the same two-hour window.
+
+**Other findings this cycle, not alerted:**
+- `encoding:structure_xml` Content-Type parameter order flipped again on ABS
+  (charset/version order swap, verdict stays `ok`) and on ILO (same flip, also
+  `ok`). Matches the known cosmetic pattern already carried in open items; not a
+  stable per-provider trait, not alerting.
+- No drift (`drift: []`), `stale: false`, `gateway_up: true` throughout.
+- All twelve other endpoints (ABS, BIS, ESTAT, FBOS, FSO, IMF, NBB, OECD, SBS,
+  SPC, STATEC, STATSNZ, UNICEF) healthy throughout cycles 1812-1814, with only
+  the architectural `ignored` reads (BIS/ILO/IMF `references:contentconstraint`)
+  and the standing STATSNZ `auth:listing` `capability_appeared` present, both
+  unchanged from baseline.
+
+**Open items carried forward (unchanged, not re-reported as new):** housekeeping
+item that the skill's documented network allowlist predates STATEC, NBB and FSO
+(still outstanding); one unmerged routine branch on origin with no PR,
+`claude/sleepy-dijkstra-1odcgk` (not re-verified this run); doc inaccuracy in
+the skill's ESTAT timeout note (60s documented, 120s actual, not urgent);
+architectural facts for ILO/ECB/ESTAT/IMF/STATSNZ/BIS as previously documented;
+`/api/history` not reflecting contract-only degraded states (unfixed, not
+exercised this run - this run's two changes both show in `/api/history` since
+both have real check failures, not contract-only signals).
+
 ## 2026-12-23T00:45Z - cycle 1811
 
 Previous state for comparison: `last_cycle_id` 1808, `endpoint_status_at_last_run`

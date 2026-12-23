@@ -4,6 +4,74 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-23T00:45Z - cycle 1811
+
+Previous state for comparison: `last_cycle_id` 1808, `endpoint_status_at_last_run`
+all fifteen endpoints `healthy` except ECB `degraded` (contract-only, from the
+`references:contentconstraint` 504 noted last run), from this routine's own
+prior run (branch `claude/sleepy-dijkstra-yf49r4`, this same branch). Current
+cycle 1811, `stale: false`, `gateway_up: true`, no drift. Scanned
+`/api/history?hours=48` across cycles 1809-1811 (the gap between runs).
+
+**Changed:** two status changes, both already resolved by the time of this run.
+
+1. ECB `degraded` -> `healthy`. The `references:contentconstraint` contract
+   check that broke last run (200 -> 504) is back to `ok` (200) this cycle, and
+   no ECB entries appear in `/api/contracts` `changes`. The watch item from the
+   last two runs (missing_artefact 404->504, data/json timeouts, then this
+   contentconstraint 504) has not recurred again this run; letting it lapse per
+   last run's own recommendation.
+2. ILO `healthy` -> `degraded` at cycle 1811 (the latest cycle; cycles 1809 and
+   1810 were clean). This is a broader instance of ILO's known chronic
+   direct-path 403 flap: previous occurrences (cycles 32, 1032, 1793, 1794,
+   1799, 1800, 1802, 1806) hit only `direct metadata`. This time all three
+   direct checks failed together (`direct metadata`, `direct data`, `direct
+   json`, all HTTP 403, 2 attempts each), and every ILO contract assertion in
+   `/api/contracts` reads `broken` (expected 200/404/500, observed 403 across
+   the board) since they all run over the same blocked direct path.
+
+**Cycle saw:**
+- ILO `direct metadata`: HTTP 403, 850ms, 2 attempts. `direct data`: HTTP 403,
+  876ms, 2 attempts. `direct json`: HTTP 403, 864ms, 2 attempts. ILO `gateway
+  metadata` (7248ms) and `gateway data` (34234ms, 120 observations) both
+  passed the same cycle, so the gateway's own ILO path was unaffected.
+- ILO contract matrix: ten assertions moved to `broken` this cycle
+  (`auth:listing`, `constraint:availableconstraint`, `errors:missing_artefact`,
+  all seven `references:*` variants), all showing `observed: 403` where they
+  previously showed `200`, `404`, or `500` (the architectural 500 for
+  `availableconstraint` is itself now masked by the 403). `encoding:structure_xml`
+  reads `skipped` this cycle for the same reason.
+
+**Live recheck:** reproduced the monitor's exact three direct-path requests
+(same URL, `User-Agent: sdmx-monitor/0.1 (...)`, and each check's own `Accept`
+header - none for metadata, `application/vnd.sdmx.data+csv;version=1.0.0` for
+data, `application/vnd.sdmx.data+json;version=2.0.0` for json) against
+`https://sdmx.ilo.org/rest/...` directly from this session, after the cycle
+finished. All three now return HTTP 200. Three repeated plain requests to the
+metadata path also came back 200 each time. No other endpoint showed any
+check failure in this cycle or the two preceding it, so this was not a
+network problem on the checking side.
+
+**Classification:** provider-side, `degraded` (direct path failing, gateway
+path unaffected - not `gateway_issue`). Already recovered by the time of the
+live recheck, consistent with ILO's established self-recovering 403 pattern,
+but broader in scope (all three direct checks at once, not just metadata)
+than any prior documented occurrence.
+
+**History:** ILO was healthy at cycles 1809 and 1810 (the two cycles between
+the last run and this one), then degraded only at 1811, the latest cycle.
+
+**Recommended action:** none beyond continued watching; matches the
+well-documented self-recovering pattern. Worth noting if a future occurrence
+again hits all three direct checks simultaneously rather than just metadata,
+since that would be a second data point for a widening block rather than a
+one-off.
+
+**Could not determine:** whether ILO's WAF/rate-limit (whatever blocks the
+monitor's direct requests) widened to cover data and json paths this time by
+chance, or whether something changed on ILO's side that happened to affect all
+three paths in the same window.
+
 ## 2026-12-22T18:44Z - cycle 1808
 
 Previous state for comparison: `last_cycle_id` 1805, `endpoint_status_at_last_run`

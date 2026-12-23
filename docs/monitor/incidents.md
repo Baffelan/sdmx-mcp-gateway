@@ -4,6 +4,92 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-23T12:43Z - cycle 1817
+
+Previous state for comparison: `last_cycle_id` 1814, `endpoint_status_at_last_run`
+all fifteen endpoints `healthy` except ECB `gateway_issue`, from this routine's
+own prior run (branch `claude/sleepy-dijkstra-rnr4id`, this same branch; that
+run's commit had already merged into `main`, so this run's branch started
+equal to `main`). Current cycle 1817, `stale: false`, `gateway_up: true`,
+`drift: []`. Scanned `/api/history?hours=48` across cycles 1815-1817 (the gap
+between runs).
+
+**Changed:** four status changes.
+
+1. ABS `healthy` -> `provider_down`, new as of cycle 1815 (07:40Z), persisting
+   through 1816 and 1817 (3 cycles, about 5 hours so far).
+2. BIS `healthy` -> `provider_down`, new as of cycle 1816 (09:40Z), persisting
+   through 1817 (2 cycles, about 3 hours so far).
+3. ILO `healthy` -> `provider_down`, new as of cycle 1816 (500s), continuing at
+   1817 with a different failure shape (see below). 2 cycles, about 3 hours.
+4. ECB `gateway_issue` -> `healthy`, cleared at cycle 1815 and has stayed clean
+   through 1816 and 1817 (3 cycles). Already resolved; no further action.
+
+**Cycle saw (ABS):** gateway metadata `Error: Server error '503 Service
+Temporarily Unavailable'`, gateway data `probe status: error; HTTP 503 from
+provider.`, direct metadata/data/json all `HTTP 503`. All ten `references:*`
+and related contract assertions read `broken`/`deviates` as a direct
+consequence of the 503, not independent findings.
+
+**Cycle saw (BIS):** same shape as ABS: gateway metadata `Error: Server error
+'503 Service Unavailable'`, gateway data `probe status: error; HTTP 503 from
+provider.`, direct metadata/data/json all `HTTP 503`.
+
+**Cycle saw (ILO):** at cycle 1816, gateway metadata and direct metadata/data/
+json all `HTTP 500`. At cycle 1817, the shape shifted: gateway metadata now
+`HTTP 403`, direct metadata still `HTTP 500`, direct data and direct json now
+`HTTP 403`. `/api/contracts` `changes` for cycle 1817 shows eleven ILO
+assertions moving, all `was: "500", now: "403"` except `dialect:sdmx3` (`ok`,
+`400`->`403`, unaffected by verdict). `auth:listing` in particular moved
+`500` -> `403`, verdict `broken`, with the message "provider now demands
+credentials".
+
+**Live recheck (2026-12-23T12:4x UTC, shortly after reading the cycle):**
+- ABS direct listing (`dataflow/ABS/all/latest`): still `503`.
+- BIS direct listing (`dataflow/BIS/all/latest`): still `503`.
+- ILO direct listing (`dataflow/ILO/all/latest`): still `500`, matching the
+  cycle's direct-metadata result.
+- ILO direct data and `availableconstraint` (the endpoint this skill's
+  architectural-facts table says normally returns 500 here): both now `403`,
+  matching the cycle's 1817 shape, not the 1816 shape.
+- ECB direct listing (`dataflow/ECB/all/latest`), used as a control: `200`.
+  This confirms the network path out of this environment is working, so the
+  three `provider_down` results above are not an artifact of this routine's
+  own network.
+
+**Classification:** `provider_down` for all three (ABS, BIS, ILO): metadata
+failing on both the gateway and the direct path, so theirs, nothing to fix in
+the gateway's own code. ECB's recovery closes out a `gateway_issue`, which
+would have been ours had it persisted, but it did not.
+
+**New or chronic:** ABS and BIS are new; neither has a `provider_down` entry
+anywhere in the flapping list this skill tracks, and neither appears in
+`/api/history?hours=48` before cycle 1815/1816 respectively. ILO going
+`provider_down` is also new in shape: the skill's tracked ILO flap pattern is
+a direct-only 403 on data/json that clears within the same day, with metadata
+unaffected; here metadata itself failed (500) for a full cycle, and the 403
+that appeared at 1817 now also covers `auth:listing` and
+`availableconstraint`, which the flap pattern never touched. This does not
+match the known chronic pattern closely enough to assume it will clear the
+same way.
+
+**Recommended action:** watch the next cycle (and the live state, since two-
+hour cycles mean the written record always lags). If ABS and BIS are still
+`provider_down` at the next cycle, this has moved past a single blip and is
+worth filing upstream. For ILO, the 500->403 shift together with
+`auth:listing` going `broken` is worth distinguishing from the old chronic
+flap line in this skill's "flapped" table if it recurs again after clearing,
+since it is not the same failure shape.
+
+**Could not determine:** whether ABS and BIS failing on overlapping cycles
+(1815-1817) share a cause, or are independent; both returned 503 but are
+unrelated providers (Australia and Switzerland respectively) with no known
+shared infrastructure, and ten of the fifteen endpoints plus this routine's
+own ECB control check were healthy on the same cycles, which argues against a
+shared network cause on either side. Also could not determine whether ILO's
+403 is a transient edge/WAF response or a deliberate access-policy change,
+since this routine cannot see ILO's side.
+
 ## 2026-12-23T06:44Z - cycle 1814
 
 Previous state for comparison: `last_cycle_id` 1811, `endpoint_status_at_last_run`

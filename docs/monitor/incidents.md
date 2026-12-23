@@ -4,6 +4,117 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-23T18:43Z - cycle 1820
+
+Previous state for comparison: `last_cycle_id` 1817, `endpoint_status_at_last_run`
+ABS/BIS/ILO `provider_down`, all other eleven `healthy`, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-l6kwwf`, this same branch, already
+merged into `main`). Current cycle 1820, `stale: false`, `gateway_up: true`,
+`drift: []`. Scanned `/api/history?hours=48` across cycles 1818-1820 (the gap
+between runs).
+
+**Changed:** no endpoint moved status (ABS, BIS and ILO are still exactly
+`provider_down`, same as last run; the other eleven are still `healthy`). This
+is not a silent run anyway, because `/api/contracts` `changes` is non-empty
+(three ILO rows toggling `500` <-> `403`) and because ABS and BIS have now
+crossed the escalation thresholds the previous run set for them
+("escalate if still provider_down next run").
+
+**ABS:** still `provider_down`. `last_success` 2026-12-23T05:40:23Z, so this is
+now 12 hours continuous (cycles 1815-1820, 6 cycles). Cycle 1820 saw gateway and
+direct metadata/data/json all `HTTP 503`, same shape as cycle 1817. Live
+recheck of `https://data.api.abs.gov.au/rest/dataflow/ABS/all/latest` at
+18:43Z: still `HTTP 503`. All ten `references:*`-family contract rows read
+`broken` as a direct consequence of the 503, not independent findings.
+**Classification:** `provider_down` (metadata fails on both gateway and direct
+path) -> theirs, nothing to fix in our code. **History:** new as of cycle 1815,
+not flapping, has not recovered once since. **Recommended action:** this has
+now crossed the "escalate if still down" threshold from the last run; if it is
+still down at the next run (roughly 24h continuous), treat it as worth a closer
+look at whether ABS has an announced outage, rather than continuing to wait.
+**Could not determine:** whether this is a provider-announced maintenance
+window or an unannounced outage; the monitor and this routine have no way to
+check ABS's own status page.
+
+**BIS:** still `provider_down`. `last_success` 2026-12-23T07:40:23Z, so this is
+now 10 hours continuous (cycles 1816-1820, 5 cycles). Cycle 1820 saw the same
+shape as cycle 1817: gateway and direct metadata/data/json all `HTTP 503`. Live
+recheck of `https://stats.bis.org/api/v1/dataflow/BIS/all/latest` at 18:43Z:
+still `HTTP 503`. **Classification:** `provider_down` -> theirs. **History:**
+new as of cycle 1816, not flapping, has not recovered once since.
+**Recommended action:** same as ABS, now past the escalation threshold the
+previous run set; keep watching rather than treat as resolved by inaction.
+**Could not determine:** same as ABS, no visibility into BIS's own status
+page.
+
+**ILO:** still `provider_down`, but the failure shape has not settled across
+cycles 1818-1820, unlike the single shift reported at cycle 1817. Per-cycle
+detail from `/api/cycle/{id}`:
+
+- 1817: gateway metadata 403, gateway data probe HTTP 500, direct metadata 500,
+  direct data/json 403.
+- 1818: gateway metadata 500, gateway data probe network/transport error,
+  direct metadata 403, direct data 403, direct json 500.
+- 1819: gateway metadata 403, gateway data probe network/transport error,
+  direct metadata/data/json all 403.
+- 1820: gateway metadata 500, gateway data probe HTTP 403, direct metadata
+  `ReadTimeout` (no status), direct data/json 403.
+
+Live recheck of `https://sdmx.ilo.org/rest/dataflow/ILO/all/latest` at 18:43Z:
+`HTTP 500`, yet another shape (direct metadata was a timeout a few minutes
+earlier in the cycle, now a definite 500). The `/api/contracts` `changes` array
+surfaced the 1819->1820 half of this as `auth:listing` and
+`errors:missing_artefact` toggling `500` -> `403` (both already `broken`
+either way; the toggle itself, not the verdict, is what changed) and
+`encoding:structure_xml` toggling `500` -> `403` (`skipped` either way).
+**Classification:** `provider_down` throughout -> theirs; nothing in this
+shifting pattern points at a gateway bug, since the gateway and direct paths
+fail in step with each other each cycle. **History:** new as of cycle 1816,
+continuously down since, never recovered, and unlike the previous ILO flap
+pattern in this skill's notes (direct-only 403, metadata unaffected, clears
+same day) this one has now run 5 cycles (10 hours) without clearing and
+without a stable error shape. Treat the old chronic-flap description as not
+applicable to this episode. **Recommended action:** keep watching; do not
+file a fresh alert for every individual 500<->403 toggle while the endpoint
+stays `provider_down` overall, since that would be exactly the chronic-noise
+pattern this routine exists to avoid, but do flag if it ever recovers to
+`healthy` (first clean cycle) or if the pattern itself changes again (for
+example, if direct and gateway paths start disagreeing with each other rather
+than failing together). **Could not determine:** whether ILO's backend is
+serving genuinely random errors per request, or whether different checks in
+the same cycle are hitting different backend instances behind a load
+balancer; either would produce exactly this pattern.
+
+**Rule out network first:** ECB, ESTAT, FBOS, FSO, IMF, NBB, OECD, SBS, SPC,
+STATEC, STATSNZ, UNICEF are all healthy in cycle 1820, and a live control
+request to ECB from this routine's own network succeeded (`HTTP 200`)
+alongside the ABS/BIS/ILO failures. The outage is provider-side, not a
+network problem where this routine runs.
+
+**Not re-alerted (no change):** ECB's cycle-1814 `gateway_issue` stayed
+resolved and clean through 1815-1820 (6 cycles); not carried forward as an
+open item anymore. STATSNZ `auth:listing` `capability_appeared` is still
+present (first seen cycle 60) and still not a new change.
+
+**Housekeeping, carried forward, still outstanding:**
+
+1. This skill's documented "Network access" allowlist predates STATEC, NBB and
+   FSO being added as endpoints and still does not list their hosts
+   (`lustat.statec.lu`, `nsidisseminate-stat.nbb.be`, `disseminate.stats.swiss`).
+2. One unmerged routine branch still sits on `origin` with no PR:
+   `claude/sleepy-dijkstra-1odcgk` (one commit, diverges from `main` far
+   upstream, cannot be cleanly merged as-is). Confirmed still present this run
+   (`git ls-remote`). Not something this routine can fix without rewriting
+   history; flagging for a human to prune.
+3. Doc inaccuracy (not urgent, found 2026-12-17, not yet corrected): the
+   monitor-triage skill's "flapped" notes describe ESTAT's `list_dataflows`
+   timeout threshold as 60s; the monitor's actual `CALL_TIMEOUT_S` is 120s.
+
+**Could not determine (overall):** nothing beyond the per-endpoint items
+above; the monitor itself answered normally (`/healthz` 200, `stale: false`,
+`gateway_up: true`), so this run's conclusions about the other eleven
+endpoints are on solid footing.
+
 ## 2026-12-23T12:43Z - cycle 1817
 
 Previous state for comparison: `last_cycle_id` 1814, `endpoint_status_at_last_run`

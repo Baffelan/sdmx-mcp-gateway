@@ -8,7 +8,7 @@ from mcp import Client
 
 import main_server
 from tool_call_middleware import compact_json_text
-from tool_list_middleware import CORE_TOOLS, compact_schema
+from tool_list_middleware import CORE_TOOLS, SURFER_TOOLS, compact_schema
 
 
 async def _listed():
@@ -50,6 +50,12 @@ async def test_the_core_listing_is_short_and_reaches_the_rest(monkeypatch):
         assert "Error" in wrong.content[0].text
         unknown = await client.call_tool("more_tools", {"name": "rm"})
         assert "no tool named rm" in unknown.content[0].text
+
+
+async def test_the_surfer_listing_has_every_tool_its_code_looks_up(monkeypatch):
+    """Surfer throws "MCP tool not found" for a tool it needs that is not listed."""
+    monkeypatch.setenv("SDMX_TOOL_PROFILE", "surfer")
+    assert set(await _listed()) == set(SURFER_TOOLS)
 
 
 async def test_a_client_can_name_the_tools_it_wants(monkeypatch):

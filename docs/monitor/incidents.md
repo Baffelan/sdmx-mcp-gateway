@@ -4,6 +4,91 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-24T06:44Z - cycle 1826
+
+Previous state for comparison: `last_cycle_id` 1823, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ `provider_down`, all other eleven `healthy`, from this
+routine's own prior run (branch `claude/sleepy-dijkstra-4jtjjs`, this same
+branch, already merged into `main`). Current cycle 1826, `stale: false`,
+`gateway_up: true`, `drift: []`. Scanned `/api/history?hours=48` across cycles
+1824-1826 (the gap between runs).
+
+**Changed:** no endpoint moved to a different status bucket. ABS, BIS, ILO and
+STATSNZ are all still `provider_down`; the other ten are all still `healthy`.
+What changed is duration: ABS and STATSNZ each crossed an explicit escalation
+checkpoint the previous run set for itself, so this is reported and alerted
+even though no classification flipped.
+
+**ABS: crossed the ~24h-continuous checkpoint.** `last_success`
+2026-12-23T05:40:23Z; cycle 1826 started 2026-12-24T05:40:23Z, exactly 24h0m
+later. Same HTTP 503 shape on every check, every cycle, 1820 through 1826 (7
+consecutive cycles): gateway metadata `Error: 503 Service Temporarily
+Unavailable`, gateway data `probe status: error; HTTP 503`, direct metadata/
+data/json all `HTTP 503`. **Live recheck:** `GET
+https://data.api.abs.gov.au/rest/dataflow/ABS/all/latest` -> `503`, same as
+the monitor. **Classification:** `provider_down`, theirs; gateway and direct
+paths agree every cycle, so nothing points at a gateway bug.
+**Could not determine:** whether this is a prolonged provider maintenance
+window or an unannounced outage; ABS gives no status page this routine can
+check from here.
+
+**BIS: still `provider_down`, 22h continuous**, same HTTP 503 shape as ABS
+throughout, cycles 1820-1826. Live recheck: direct `503`, matching. Not yet at
+the 24h mark; expected to cross it by the next run if unchanged.
+
+**STATSNZ: crossed the ~10h-continuous checkpoint** the previous run set
+explicitly ("if still provider_down next run (~10h continuous), check whether
+SDMX_STATSNZ_KEY or the Stats NZ APIM subscription needs attention"). First
+failed at cycle 1822 (21:40:23Z); `last_success` 2026-12-23T19:40:23Z; cycle
+1826 started 2026-12-24T05:40:23Z, exactly 10h0m after `last_success`. Same
+shape every cycle since: gateway metadata `Error: 403 Forbidden`, gateway data
+`probe status: error; HTTP 403`, direct metadata/data `HTTP 403` (direct json
+stays `skipped` by design). **Live recheck:** this routine still has no access
+to `SDMX_STATSNZ_KEY`; an unauthenticated `GET
+https://api.data.stats.govt.nz/rest/dataflow/STATSNZ/all/latest?format=xml`
+returns `401` (no key at all), not the monitor's authenticated `403`, so this
+cannot independently confirm or refute the key being rejected. **Could not
+determine:** whether `SDMX_STATSNZ_KEY` has expired, been revoked, or the Stats
+NZ APIM subscription itself has a problem; that needs checking the key/
+subscription directly, which this routine cannot do. **Recommended action:**
+a human should verify `SDMX_STATSNZ_KEY` and the Stats NZ APIM subscription
+status now that the checkpoint set last run has been reached.
+
+**ILO: still `provider_down`, 22h continuous since `last_success`
+2026-12-23T07:40:23Z.** Failure shape remains unsettled cycle to cycle: across
+1820-1826 the gateway and direct paths have each alternated between `HTTP 403`
+and `HTTP 500` on different cycles (1823 and 1825 saw both paths agree at
+`500`; 1822, 1824 and 1826 saw them disagree, e.g. cycle 1826 gateway metadata
+`500` vs direct metadata `403`, while direct data/json stayed `500`). This
+matches the "unsettled, consistent with the cycle-1820 pattern" note from the
+previous run, not a new condition; direct and gateway have already disagreed
+intermittently since at least cycle 1820, before the previous run's "alert on
+first disagreement" checkpoint was even written, so it is being treated as
+continuing noise within an already-chronic `provider_down`, not re-escalated
+for this cycle's specific code toggle. Live recheck: direct `403`, matching
+this cycle's observed shape. **Classification:** `provider_down`, theirs; no
+cycle in this window shows the gateway path succeeding while direct fails (or
+vice versa), so there is still no sign of a gateway-side bug. Approaching its
+own 24h mark next run if unchanged.
+
+**Contract changes this cycle** (`/api/contracts` `changes` array, computed
+against cycle 1825): five ILO assertion rows toggled `500` -> `403`
+(`auth:listing`, `constraint:availableconstraint`, `dialect:sdmx3`,
+`encoding:structure_xml`, `errors:missing_artefact`), all already `broken` (or
+`skipped`/`ok` by designed expectation) on both sides of the toggle, part of
+the same unsettled ILO pattern above. One OECD row
+(`encoding:structure_xml`) changed only in header-parameter ordering
+(`charset=utf-8; version=2.1` -> `version=2.1; charset=utf-8`), verdict `ok`
+throughout; cosmetic, not reported as a finding.
+
+**Housekeeping, carried forward, still outstanding:** the skill's documented
+"Network access" allowlist still predates STATEC, NBB and FSO
+(`lustat.statec.lu`, `nsidisseminate-stat.nbb.be`, `disseminate.stats.swiss`).
+The unmerged branch `claude/sleepy-dijkstra-1odcgk` (one ALERT commit,
+cycle 1624, diverged history) is still present on origin per this run's
+earlier check; still flagged for a human to prune, not something this routine
+can fix.
+
 ## 2026-12-24T00:43Z - cycle 1823
 
 Previous state for comparison: `last_cycle_id` 1820, `endpoint_status_at_last_run`

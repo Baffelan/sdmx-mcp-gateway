@@ -217,18 +217,11 @@ async def list_dataflows(
         # Add navigation hints
         if has_more:
             result["next_step"] = (
-                "To see more dataflows, call list_dataflows with offset="
-                + str(next_offset) + ". "
-                "Or explore a dataflow with get_dataflow_structure(). "
-                "To discover all dataflows for a country or code, use "
-                "find_code_usage_across_dataflows(code, dimension_id)."
+                "More: list_dataflows with offset=" + str(next_offset)
+                + ". Next: get_dataflow_structure(include_availability=True)."
             )
         else:
-            result["next_step"] = (
-                "Use get_dataflow_structure() to explore a specific dataflow's dimensions. "
-                "To discover all dataflows for a country or code, use "
-                "find_code_usage_across_dataflows(code, dimension_id)."
-            )
+            result["next_step"] = "Next: get_dataflow_structure(include_availability=True)."
 
         # Cache status goes first so a caller can't miss it: a consumer must
         # be able to tell a fresh listing from a cached one without guessing.
@@ -367,10 +360,10 @@ async def get_dataflow_structure(
                 "measure": structure_dict.get("primary_measure"),
             },
             "next_steps": [
-                "Use get_dimension_codes(dataflow_id, dimension_id) to see codes for a specific dimension",
-                "Use get_data_availability(dataflow_id) to check what data exists",
-                "Use compare_dataflow_dimensions(df_a, df_b) to check how this dataflow relates to another (shared dimensions, code overlap, join columns)",
-                "Use build_data_url(dataflow_id, filters) to construct a data query URL",
+                "Code names: get_dimension_codes(dataflow_id, dimension_id)",
+                "Codes and periods with data: get_data_availability(dataflow_id)",
+                "Figures: get_observations(dataflow_id, filters). Checked data URL: "
+                "probe_data_url(dataflow_id, filters)",
             ],
         }
 
@@ -444,7 +437,15 @@ async def get_dimension_codes(
             "limit": limit,
             "codes": paginated_codes,
             "pagination": {"has_more": has_more, "next_offset": next_offset},
-            "next_step": "Use get_data_availability() to check data existence for specific code combinations",
+            "next_step": (
+                (
+                    "Showing " + str(len(paginated_codes)) + " of " + str(total_count)
+                    + " codes; next page: offset=" + str(next_offset) + ". "
+                    if has_more
+                    else ""
+                )
+                + "Codes with data: get_data_availability()."
+            ),
         }
 
     except Exception as e:

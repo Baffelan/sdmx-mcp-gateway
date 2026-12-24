@@ -8,6 +8,7 @@
 # Not part of the gateway: the monitor is its own service, docs hold the
 # monitor's incident logs, and the tests and agent skills are not run in the image.
 .claude
+benchmarks
 docs
 monitor
 tests

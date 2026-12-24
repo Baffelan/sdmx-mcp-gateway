@@ -40,6 +40,7 @@ _env_agency_id = os.getenv("SDMX_AGENCY_ID")
 SDMX_ENDPOINTS: dict[str, dict[str, Any]] = {
     "SPC": {
         "name": "Pacific Data Hub",
+        "link_format": "csv",
         "base_url": "https://stats-sdmx-disseminate.pacificdata.org/rest",
         "agency_id": "SPC",
         "description": "Pacific regional statistics",
@@ -124,6 +125,7 @@ SDMX_ENDPOINTS: dict[str, dict[str, Any]] = {
     },
     "OECD": {
         "name": "OECD",
+        "link_format": "csv",
         "base_url": "https://sdmx.oecd.org/public/rest",
         "agency_id": "OECD",
         "description": "OECD countries economic and social statistics",
@@ -135,6 +137,9 @@ SDMX_ENDPOINTS: dict[str, dict[str, Any]] = {
         # OECD publishes dataflows under ~50 sub-agencies (OECD.CTP.TPS, etc.),
         # not under bare "OECD". Use "all" to list dataflows across sub-agencies.
         "dataflow_agency": "all",
+        # OECD answers 429 after a few dozen requests: find_data details one match
+        # only, and an empty query is not relaxed filter by filter.
+        "search_details": 1,
         "references_support": ["none", "children", "parents", "all"],
         # Reference metadata via the .Stat Suite v2 MSD query. Verified 2026-07-29.
         "metadata": {"v2_path": "/v2", "status": "supported"},
@@ -172,6 +177,7 @@ SDMX_ENDPOINTS: dict[str, dict[str, Any]] = {
     },
     "ABS": {
         "name": "Australian Bureau of Statistics",
+        "link_format": "csv",
         "base_url": "https://data.api.abs.gov.au/rest",
         "agency_id": "ABS",
         "description": "Australian official statistics",

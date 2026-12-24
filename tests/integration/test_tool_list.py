@@ -1,4 +1,4 @@
-"""tools/list as clients see it: compact, complete by default, short on request."""
+"""tools/list as clients see it: compact, short by default, longer by name."""
 
 import json
 import logging
@@ -16,7 +16,8 @@ async def _listed():
         return {t.name: t for t in (await client.list_tools()).tools}
 
 
-async def test_the_default_listing_has_every_query_tool_and_no_generated_titles():
+async def test_the_full_listing_has_every_query_tool_and_no_generated_titles(monkeypatch):
+    monkeypatch.setenv("SDMX_TOOL_PROFILE", "full")
     tools = await _listed()
     assert set(tools) - {"run_sdmx_script"} == set(main_server.CODE_MODE_TOOLS)
     schema = tools["probe_data_url"].input_schema
@@ -25,8 +26,7 @@ async def test_the_default_listing_has_every_query_tool_and_no_generated_titles(
     assert schema["properties"]["timeout_ms"] == {"default": 10000, "type": "integer"}
 
 
-async def test_the_core_listing_is_short_and_reaches_the_rest(monkeypatch):
-    monkeypatch.setenv("SDMX_TOOL_PROFILE", "core")
+async def test_the_default_listing_is_short_and_reaches_the_rest():
     tools = await _listed()
     assert set(tools) - {"run_sdmx_script"} == set(CORE_TOOLS)
     assert "agency_id" not in tools["get_observations"].input_schema["properties"]
@@ -63,15 +63,14 @@ async def test_a_client_can_name_the_tools_it_wants(monkeypatch):
     assert set(await _listed()) == {"find_data", "probe_data_url"}
 
 
-async def test_a_profile_naming_no_known_tool_gets_the_full_list(monkeypatch):
+async def test_a_profile_naming_no_known_tool_gets_the_default(monkeypatch):
     monkeypatch.setenv("SDMX_TOOL_PROFILE", "typo")
-    assert set(await _listed()) - {"run_sdmx_script"} == (
-        set(main_server.CODE_MODE_TOOLS)
-    )
+    assert set(await _listed()) - {"run_sdmx_script"} == set(CORE_TOOLS)
 
 
-async def test_the_tool_list_stays_small():
+async def test_the_full_list_stays_small(monkeypatch):
     """The list is re-sent on every model step. It was 38 KB before December 2026."""
+    monkeypatch.setenv("SDMX_TOOL_PROFILE", "full")
     tools = await _listed()
     size = sum(
         len(json.dumps([t.name, t.description, t.input_schema], separators=(",", ":")))
@@ -81,8 +80,7 @@ async def test_the_tool_list_stays_small():
     assert size < 20_000
 
 
-async def test_the_core_instructions_name_only_listed_tools(monkeypatch):
-    monkeypatch.setenv("SDMX_TOOL_PROFILE", "core")
+async def test_the_core_instructions_name_only_listed_tools():
     async with Client(main_server.mcp) as client:
         assert "find_data" in client.instructions
         assert "list_dataflows" not in client.instructions

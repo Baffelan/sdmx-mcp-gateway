@@ -6,7 +6,7 @@ Seven questions modelled on the ABS study "What it costs to answer ABS data ques
 ```bash
 python3 benchmarks/run.py --suite spc --out OUT --cache CACHE --model claude-haiku-5-5 --reps 3 \
     old=/path/to/other/checkout new=.
-python3 benchmarks/run.py ... --env SDMX_TOOL_PROFILE=core core=.   # the short tool list
+python3 benchmarks/run.py ... --env SDMX_TOOL_PROFILE=full full=.   # the full tool list
 python3 benchmarks/report.py OUT --by-question    # trips, tokens, cost
 python3 benchmarks/score.py OUT                   # accuracy and provenance (spc suite)
 python3 benchmarks/show.py OUT/<run>.jsonl        # one transcript

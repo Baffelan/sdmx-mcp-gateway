@@ -4,6 +4,116 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-24T00:43Z - cycle 1823
+
+Previous state for comparison: `last_cycle_id` 1820, `endpoint_status_at_last_run`
+ABS/BIS/ILO `provider_down`, all other eleven `healthy`, from this routine's own
+prior run (branch `claude/sleepy-dijkstra-ua7b8i`, this same branch, already
+merged into `main`). Current cycle 1823, `stale: false`, `gateway_up: true`,
+`drift: []`. Scanned `/api/history?hours=48` across cycles 1821-1823 (the gap
+between runs).
+
+**Changed:** two status changes, plus ABS/BIS/ILO continuing unchanged.
+
+1. STATSNZ `healthy` -> `provider_down`, new as of cycle 1822 (21:40:23Z),
+   persisting through 1823 (2 cycles, about 4 hours so far). This is a new
+   failure shape for STATSNZ, not one of the previously documented patterns.
+2. ESTAT `healthy` -> `gateway_issue` -> `healthy`, a single-cycle flap at
+   1821, already resolved by 1822 and clean through 1823.
+
+**STATSNZ:** `last_success` 2026-12-23T19:40:23Z. Cycle 1822 and 1823 both saw
+gateway metadata `Error: Client error '403 Forbidden'`, gateway data `probe
+status: error; HTTP 403 from provider`, direct metadata `HTTP 403`, direct
+data `HTTP 403` (direct json stays `skipped`, as always, since the provider
+does not serve SDMx-JSON). Same shape both cycles, not flapping between
+different error codes the way ILO has been.
+**Live recheck:** this routine has no access to `SDMX_STATSNZ_KEY` (the
+monitor's and gateway's subscription key for Stats NZ's APIM gateway), so an
+unauthenticated recheck of
+`https://api.data.stats.govt.nz/rest/dataflow/STATSNZ/all/latest?format=xml`
+only confirms the host is reachable and answering (`HTTP 401`, the expected
+shape for a request with no key at all, not the same condition). The 403 the
+monitor sees is produced with its key attached on both the gateway and direct
+paths, so this live recheck cannot independently confirm or refute it; relying
+instead on the monitor seeing the identical 403 shape across two consecutive
+cycles four hours apart as corroboration.
+**Classification:** `provider_down` (metadata fails on both the gateway and
+direct path) -> theirs or credential-side; nothing points at a gateway code
+bug, since the gateway and direct paths fail identically and the gateway just
+forwards the configured header. A 403 (vs. the 401 an unauthenticated request
+gets) suggests the key itself is being rejected or blocked by Stats NZ's APIM
+gateway (revoked, expired, rate-limited, or an IP/policy block) rather than
+simply missing, but this routine cannot distinguish those from the outside.
+**History:** new as of cycle 1822; STATSNZ has no prior flap entry in this
+skill's notes, and `/api/history` shows it healthy continuously back through
+at least cycle 1815.
+**Recommended action:** watch one more run; if still down (~10h continuous),
+worth checking whether the `SDMX_STATSNZ_KEY` secret or Stats NZ's APIM
+subscription needs attention, since a credential problem would not resolve
+itself the way a provider outage might.
+**Could not determine:** whether this is Stats NZ's APIM gateway rejecting
+the subscription key (expired, revoked, or rate-limited) or a provider-side
+outage; this routine cannot inspect the key or Stats NZ's own status page.
+
+**ESTAT:** cycle 1821 saw gateway `list_dataflows` time out after 120.0s while
+the direct path answered normally (`HTTP 200` on metadata and data); recovered
+by cycle 1822 and clean through 1823. This matches this skill's documented
+ESTAT flap pattern exactly (our own call deadline firing under load, direct
+path unaffected, same-cycle recovery). **Classification:** `gateway_issue` at
+1821, caused by our own timeout, not a provider problem; already resolved.
+**History:** matches the known pattern, not a new kind of flap. **Recommended
+action:** none; reporting once per the "report flaps once, marked resolved"
+rule, not carrying forward as an open item. **Could not determine:** nothing
+further; this one is closed.
+
+**ABS, BIS, ILO:** all three still `provider_down`, continuing unchanged from
+the cycle-1820 entry below (no new alert for the continuation itself, per that
+entry's "do not re-alert for every cycle" guidance). Current continuous
+duration: ABS ~18h (`last_success` 2026-12-23T05:40:23Z), BIS and ILO ~16h
+each (`last_success` 2026-12-23T07:40:23Z). None has yet reached the ~24h
+mark the cycle-1820 entry flagged as worth a closer look. ILO's failure shape
+is still unsettled cycle to cycle (`/api/contracts` `changes` this cycle shows
+six ILO rows toggling `403` -> `500`, all already `broken`/`ok` either way;
+the toggle itself, not the verdict, is what changed), consistent with the
+pattern already described at cycle 1820. Live recheck of
+`https://sdmx.ilo.org/rest/dataflow/ILO/all/latest` at 00:43Z: `HTTP 500`.
+**Classification:** `provider_down` throughout, all three -> theirs.
+**Recommended action:** keep watching; escalate if any crosses ~24h
+continuous without recovering, or if it recovers (first clean cycle), or if
+gateway and direct paths ever start disagreeing.
+**Could not determine:** same as the cycle-1820 entry: whether these are
+provider-announced outages, and whether ILO's shifting error shape is
+per-request randomness or a load-balanced backend with inconsistent nodes.
+
+**Rule out network first:** ECB, ESTAT, FBOS, FSO, IMF, NBB, OECD, SBS, SPC,
+STATEC, UNICEF are all healthy in cycle 1823, and a live control request to
+ECB from this routine's own network succeeded (`HTTP 200`) alongside the
+STATSNZ/ABS/BIS/ILO failures. The outages are provider- or credential-side,
+not a network problem where this routine runs.
+
+**Not re-alerted (no change):** STATSNZ's own `auth:listing` contract
+assertion still reads `verdict: ok` this cycle (expected "credentials
+required", observed `403`, which the assertion treats as conforming even
+while the endpoint itself is down) - not an independent finding, just a
+side effect of the same 403. ECB's cycle-1814 `gateway_issue` and the
+cycle-1821 `ESTAT` flap are both closed, not carried forward.
+
+**Housekeeping, carried forward, still outstanding (unchanged this run):**
+
+1. This skill's documented "Network access" allowlist predates STATEC, NBB and
+   FSO being added as endpoints and still does not list their hosts
+   (`lustat.statec.lu`, `nsidisseminate-stat.nbb.be`, `disseminate.stats.swiss`).
+2. One unmerged routine branch still sits on `origin` with no PR:
+   `claude/sleepy-dijkstra-1odcgk` (one commit, diverges from `main` far
+   upstream, cannot be cleanly merged as-is). Confirmed still present this run
+   (`git ls-remote`). Not something this routine can fix without rewriting
+   history; flagging again for a human to prune.
+
+**Could not determine (overall):** nothing beyond the per-endpoint items
+above; the monitor itself answered normally (`/healthz` 200, `stale: false`,
+`gateway_up: true`), so this run's conclusions about the other eleven
+endpoints are on solid footing.
+
 ## 2026-12-23T18:43Z - cycle 1820
 
 Previous state for comparison: `last_cycle_id` 1817, `endpoint_status_at_last_run`

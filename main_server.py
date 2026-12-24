@@ -104,7 +104,13 @@ from resources.sdmx_resources import (
 )
 from sdmx_progressive_client import SDMXProgressiveClient
 from tool_call_middleware import ToolCallMiddleware, configure_usage_log
-from tool_list_middleware import CORE_ONLY, CORE_TOOLS, ToolListMiddleware
+from tool_list_middleware import (
+    CORE_ONLY,
+    CORE_TOOLS,
+    ToolListMiddleware,
+    listed_names,
+    tool_profile,
+)
 
 # Logger - configured lazily in main() to avoid early writes
 logger = logging.getLogger(__name__)
@@ -437,6 +443,15 @@ def _extend_with_pair_hints(
         bucket.append("B: " + hint_b)
 
 
+def _is_listed(ctx: Context[Any, Any] | None, tool: str) -> bool:
+    """Whether the caller's tool list shows `tool`, so that hints name only tools it can see."""
+    try:
+        request = ctx.request_context if ctx is not None else None
+    except (AttributeError, ValueError):  # called outside a request
+        request = None
+    return tool in listed_names(tool_profile(request), set(CODE_MODE_TOOLS) | set(CORE_TOOLS))
+
+
 def _maybe_mismatch_hint(
     ctx: Context[Any, Any] | None,
     resolved_endpoint: str,
@@ -700,6 +715,8 @@ async def get_dataflow_structure(
     )
 
     next_steps = result.get("next_steps", [])
+    if not _is_listed(ctx, "get_observations"):
+        next_steps = [step for step in next_steps if "get_observations" not in step]
     if availability is not None and availability.has_constraint:
         # These lines and hints repeat what the attached availability answers.
         availability.interpretation = []
@@ -2447,8 +2464,8 @@ async def probe_data_url(
     Check that a query returns data, and get its data URL.
 
     Use it to locate data or to prepare a chart or download. It shows the shape
-    of the data and one sample per series, usually an old one: for figures to
-    report, use get_observations.
+    of the data and the latest observation of a few series.
+    For figures to report, use get_observations.
 
     Args:
         dataflow_id: The dataflow, with filters; or give data_url instead
@@ -5203,10 +5220,13 @@ async def find_data(
         limit: Matches to show; default: the good ones
         endpoint: Provider key; default: the server's
     """
+    from tools.find_data import FIGURES_HINT
     from tools.find_data import find_data as find_data_impl
 
     client, ep_key = await _resolve_client(ctx, endpoint)
     result = await find_data_impl(client, query, limit)
+    if not _is_listed(ctx, "get_observations"):
+        result["next"] = result["next"].replace(FIGURES_HINT, "")
     for flow in result["dataflows"]:
         _register_dataflow_if_possible(ctx, ep_key, flow["id"].split(",")[-1])
     return FindDataResult(**result)

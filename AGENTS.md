@@ -86,7 +86,7 @@ uv run python main_server.py                          # STDIO (default)
 uv run python main_server.py --transport streamable-http --port 8000 [--stateless] [--json-response] [--debug]
 uv run mcp dev ./main_server.py                       # MCP Inspector
 
-uv run pytest tests/unit tests/integration            # offline suite (~395 tests, under 10 s)
+uv run pytest tests/unit tests/integration            # offline suite (~500 tests, about 10 s)
 uv run pytest tests/unit/test_probing.py::test_name   # single test
 uv run pytest tests/e2e                               # live providers
 uv run ruff check <changed files>                     # the repo baseline is not lint-clean (mostly tests/scripts)
@@ -122,6 +122,7 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
   - `next_step` states the cache age.
 - **Async throughout.** `ctx.info(...)` (deprecated MCP logging; emits `MCPDeprecationWarning` and is dropped for 2026-era clients that did not opt in) and `ctx.report_progress(...)` are the progress channels.
 - **Tool annotations.** Every query tool uses `@mcp.tool(annotations=_READ_ONLY_QUERY)` (`readOnlyHint`, `idempotentHint`, `openWorldHint`), which lets clients run them in parallel and auto-approve them. Keep it on new read-only tools.
+- **Hints name only tools the client can see.** A `?tools=` listing may leave out a tool that a result's `next` or `next_steps`, or another tool's description, points to; SDMx Surfer's has no `get_observations`. Results check `_is_listed(ctx, name)` in `main_server.py`; descriptions go through `WITHOUT_OBSERVATIONS` in `tool_list_middleware.py`.
 - **Every tools/call goes through `ToolCallMiddleware`** (`tool_call_middleware.py`, registered via `MCPServer(middleware=[...])`):
   - It re-serialises JSON text content compactly and drops null object fields. The SDK hard-codes `indent=2`, and LLM clients feed that text to the model, so this saves ~30% of result tokens. `structuredContent` is untouched.
   - It logs one JSON line per call on the `sdmx.usage` logger: tool, endpoint, dataflow_id, client name, ms, bytes, outcome. When the client name is unknown (a 2025-era client on the stateless transport sends it only with `initialize`), the line carries `user_agent` instead. A tool run through `more_tools` appears as `runs`. Never add other argument values (keywords, filters) to that line.

@@ -992,7 +992,8 @@ async def build_data_url(
 
         if not validation.get("is_valid", False):
             return {
-                "error": "Validation failed",
+                "error": "Validation failed: "
+                + "; ".join(str(e.get("message")) for e in validation.get("errors", [])),
                 "validation_errors": validation.get("errors", []),
                 "hint": "Fix the validation errors and try again",
             }

@@ -46,6 +46,8 @@ _STOPWORDS = frozenset("a an and at by for from in of on or the to with".split()
 
 # Left out for a client whose tool list has no get_observations.
 FIGURES_HINT = "Figures: get_observations. "
+# The same for more_tools.
+METHODOLOGY_HINT = "Methodology and sources: more_tools get_reference_metadata."
 
 
 def plain(text: str) -> str:
@@ -367,7 +369,7 @@ async def describe_data(
         out["observations"] = available["observations"] if available else None
         out["attributes"] = " ".join(a["id"] for a in structure.attributes) or None
         if SDMX_ENDPOINTS.get(client.endpoint_key, {}).get("metadata"):
-            hints.append("Methodology and sources: more_tools get_reference_metadata.")
+            hints.append(METHODOLOGY_HINT)
     out["next"] = " ".join(hints) or None
     return out
 

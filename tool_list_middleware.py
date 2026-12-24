@@ -22,10 +22,13 @@ from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, Server
 
 CORE_TOOLS = ("find_data", "describe_data", "get_observations", "more_tools")
 # The gateway contract of sdmx-surfer-core (packages/core/src/mcp/gateway-contract.ts):
-# the tools its agent is offered and those its own pages call. Keep them the same.
+# the tools its agent is offered and those its own pages call. The first line is
+# what the agent is offered since December 2026. Older versions offer it the next
+# two, so those stay while such a version is in use.
 SURFER_TOOLS = (
+    "find_data", "describe_data", "probe_data_url", "suggest_nonempty_queries",
     "list_dataflows", "get_dataflow_structure", "get_dimension_codes", "get_data_availability",
-    "check_time_availability", "build_data_url", "probe_data_url", "suggest_nonempty_queries",
+    "check_time_availability", "build_data_url",
     "find_code_usage_across_dataflows", "get_structure_diagram", "get_reference_metadata",
     "get_metadata_attribute", "list_available_endpoints",
 )  # fmt: skip

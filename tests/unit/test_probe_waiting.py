@@ -6,7 +6,7 @@ unreachable", and spent another step repeating the call with a longer limit.
 
 import asyncio
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -70,6 +70,37 @@ async def test_without_data_the_availability_is_awaited_in_full(monkeypatch):
     monkeypatch.setattr(probing_tools, "AVAILABILITY_WAIT_S", 0.01)
     result = await _probe((0, (500, "")), (0.1, NONE_THERE))
     assert result["status"] == "empty"
+
+
+async def test_an_availability_that_never_answers_cannot_hold_a_failed_probe():
+    """The HTTP client's limit is per read, so a trickling answer would pass it."""
+
+    async def never(*_, **__):
+        await asyncio.sleep(60)
+
+    client = MagicMock(endpoint_key="SPC", agency_id="SPC", base_url=BASE)
+    client.fetch_data_probe = never
+    client._get_session = AsyncMock(return_value=MagicMock(get=never))
+    result = await asyncio.wait_for(probe_data_url(client, data_url=URL, timeout_ms=50), 2)
+    assert "did not answer within" in result["notes"][0]
+
+
+async def test_a_dropped_availability_request_is_closed_before_the_probe_returns(monkeypatch):
+    monkeypatch.setattr(probing_tools, "AVAILABILITY_WAIT_S", 0.01)
+    closed = []
+
+    async def preflight(**_):
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await asyncio.sleep(0)  # closing a connection yields to the loop
+            closed.append(True)
+
+    client = MagicMock(endpoint_key="SPC", agency_id="SPC", base_url=BASE)
+    client.fetch_data_probe = AsyncMock(return_value=(200, CSV))
+    with patch("tools.probing_tools._preflight_with_availableconstraint", preflight):
+        await probe_data_url(client, data_url=URL)
+    assert closed == [True]
 
 
 async def test_a_timeout_says_so_instead_of_calling_the_provider_unreachable():

@@ -500,6 +500,8 @@ async def _with_availability(
         return (counting.result() if done else None), shape
     finally:
         counting.cancel()
+        # Lets the cancelled request close, and collects an unread exception.
+        await asyncio.gather(counting, return_exceptions=True)
 
 
 async def _probe_via_csv(
@@ -714,11 +716,13 @@ async def _preflight_with_availableconstraint(
 
     try:
         session = await client._get_session()
-        response = await session.get(
-            url,
-            headers={"Accept": "application/vnd.sdmx.structure+xml;version=2.1"},
-            timeout=timeout_ms / 1000.0,
-        )
+        # The client's timeout is per read; this bounds the whole request.
+        async with asyncio.timeout(timeout_ms / 1000.0):
+            response = await session.get(
+                url,
+                headers={"Accept": "application/vnd.sdmx.structure+xml;version=2.1"},
+                timeout=timeout_ms / 1000.0,
+            )
     except Exception:
         return None
 

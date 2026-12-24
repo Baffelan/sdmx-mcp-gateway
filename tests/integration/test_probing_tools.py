@@ -418,6 +418,31 @@ class TestProbeDataUrlHandler:
         assert probed_url.split("?")[0] == built.url.split("?")[0]
 
     @pytest.mark.asyncio
+    async def test_a_dataflow_id_as_find_data_writes_it_can_be_probed(self):
+        """find_data gives OECD's flows as "AGENCY,ID". The probe answered only
+        "Validation failed", and did not say what was wrong with a filter either."""
+        from main_server import probe_data_url
+
+        mock_client = MagicMock(spec=SDMXProgressiveClient)
+        mock_client.agency_id = "OECD"
+        mock_client.endpoint_key = "OECD"
+        mock_client.base_url = "https://example.org/rest"
+        mock_client.resolve_dataflow_agency = AsyncMock(side_effect=lambda flow, agency, ctx=None: agency)
+        mock_client.get_structure_summary = AsyncMock(return_value=_make_mock_structure())
+        mock_client._get_session = AsyncMock(side_effect=Exception("skip availability"))
+        mock_client.fetch_data_probe = AsyncMock(return_value=(200, SAMPLE_CSV_NONEMPTY))
+
+        with patch("main_server.get_session_client", return_value=mock_client):
+            result = await probe_data_url(dataflow_id="OECD.STI,DSD_A@DF_B", filters={"FREQ": "A"})
+            wrong = await probe_data_url(dataflow_id="OECD.STI,DSD_A@DF_B", filters={"NOPE": "A"})
+
+        assert result.status == "nonempty"
+        assert "/data/OECD.STI,DSD_A@DF_B/A" in result.data_url
+        assert mock_client.get_structure_summary.call_args.kwargs["dataflow_id"] == "DSD_A@DF_B"
+        assert wrong.status == "error"
+        assert "Unknown dimension: NOPE" in wrong.notes[0]
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "url, expected",
         [

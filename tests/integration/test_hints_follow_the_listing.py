@@ -1,7 +1,8 @@
 """Hints point to get_observations only for a client whose tool list has it.
 
 SDMx Surfer's list leaves it out: its panels fetch the figures from the data
-URLs. A hint naming it sends the model after a tool it does not have.
+URLs. A hint naming it sends the model after a tool it does not have. The same
+goes for more_tools.
 """
 
 import json
@@ -16,6 +17,7 @@ from mcp import Client
 
 import main_server
 from tool_list_middleware import WITHOUT_OBSERVATIONS
+from tools.find_data import METHODOLOGY_HINT
 
 FOUND = {"total": 1, "dataflows": [], "next": "Figures: get_observations. Code names: describe_data."}
 STRUCTURE = {
@@ -69,6 +71,38 @@ async def test_results_and_descriptions_follow_the_list_in_the_address(gateway, 
     assert any("probe_data_url" in step for step in steps)
     if not hinted:
         assert not [t.name for t in listed if "get_observations" in (t.description or "")]
+
+
+DESCRIBED = {
+    "id": "DF", "name": "n", "dimensions": [],
+    "next": "Codes are those the provider allows; not all have data. " + METHODOLOGY_HINT,
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("query", "hinted"), [("", True), ("?tools=surfer", False), ("?tools=describe_data", False)]
+)
+async def test_describe_data_names_more_tools_only_to_a_client_that_has_it(gateway, query, hinted):
+    for described, rest in ((DESCRIBED, "not all have data."), ({**DESCRIBED, "next": METHODOLOGY_HINT}, "")):
+        with patch("tools.find_data.describe_data", AsyncMock(return_value=dict(described))):
+            async with Client(gateway + query) as client:
+                result = await client.call_tool("describe_data", {"dataflow_id": "DF"})
+        said = json.loads(result.content[0].text).get("next") or ""
+        assert ("more_tools" in said) is hinted
+        assert rest in said
+        assert not result.is_error
+
+
+async def test_what_surfers_agent_reads_names_no_tool_outside_its_list(gateway):
+    """The descriptions of the listed tools, whole."""
+    async with Client(gateway + "?tools=surfer") as client:
+        listed = (await client.list_tools()).tools
+    names = {t.name for t in listed}
+    assert {"find_data", "describe_data", "probe_data_url", "suggest_nonempty_queries"} <= names
+    outside = ({*main_server.CODE_MODE_TOOLS} | {"more_tools"}) - names
+    assert "get_observations" in outside
+    text = "\n".join(t.description or "" for t in listed)
+    assert [name for name in outside if name in text] == []
 
 
 async def test_every_wording_the_listing_replaces_is_still_in_a_description(monkeypatch):

@@ -443,6 +443,12 @@ def _extend_with_pair_hints(
         bucket.append("B: " + hint_b)
 
 
+def _owner_and_flow(dataflow_id: str, agency_id: str | None) -> tuple[str | None, str]:
+    """(agency, id) of a dataflow given as "ID" or, as find_data writes it, "AGENCY,ID"."""
+    parts = dataflow_id.split(",")
+    return (parts[0], parts[1]) if len(parts) > 1 else (agency_id, dataflow_id)
+
+
 def _is_listed(ctx: Context[Any, Any] | None, tool: str) -> bool:
     """Whether the caller's tool list shows `tool`, so that hints name only tools it can see."""
     try:
@@ -2392,6 +2398,7 @@ async def build_data_url(
     from tools.sdmx_tools import build_data_url as build_url_impl
 
     client, ep_key = await _resolve_client(ctx, endpoint)
+    agency_id, dataflow_id = _owner_and_flow(dataflow_id, agency_id)
     agency_id = agency_id or client.agency_id
 
     result = await build_url_impl(
@@ -2472,7 +2479,7 @@ async def probe_data_url(
         filters: Dimension id -> code; join several codes with "+"; dimensions
             left out mean all values
         start_period, end_period: Time range
-        agency_id: Owning agency as given by list_dataflows
+        agency_id: Owning agency, unless dataflow_id has it ("AGENCY,ID")
         data_url: A complete SDMx data URL to check
         sample_observations_limit, max_distinct_values_per_dimension: Sample size
         timeout_ms: Time limit; the default suits slow providers
@@ -2485,6 +2492,8 @@ async def probe_data_url(
 
     client, ep_key = await _resolve_client(ctx, endpoint)
 
+    if dataflow_id is not None:
+        agency_id, dataflow_id = _owner_and_flow(dataflow_id, agency_id)
     if data_url is None and dataflow_id is not None:
         # Same builder as the build_data_url tool, so the URL probed is the URL
         # a client goes on to fetch.
@@ -5249,10 +5258,13 @@ async def describe_data(
         search: Words to narrow that code list; several with ";": "fiji; samoa"
         endpoint: Provider key; default: the server's
     """
+    from tools.find_data import METHODOLOGY_HINT
     from tools.find_data import describe_data as describe_data_impl
 
     client, ep_key = await _resolve_client(ctx, endpoint)
     result = await describe_data_impl(client, dataflow_id, dimension, search)
+    if result.get("next") and not _is_listed(ctx, "more_tools"):
+        result["next"] = result["next"].replace(METHODOLOGY_HINT, "").strip() or None
     if str(result.get("next")).startswith("Error"):
         hint = _maybe_mismatch_hint(ctx, ep_key, dataflow_id, result["next"])
         if hint:

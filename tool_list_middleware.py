@@ -36,9 +36,15 @@ CORE_HIDDEN_ARGUMENTS = {
     # find_data writes the owning agency into the dataflow id where it is needed.
     "get_observations": ("agency_id", "max_observations"),
 }
+# What descriptions say about get_observations, and what they say in a listing
+# without it (Surfer's: its panels fetch the figures themselves).
+WITHOUT_OBSERVATIONS = {
+    "For figures to report, use get_observations.\n": "",
+    ": enough to call get_observations.": ".",
+}
 
 
-def tool_profile(ctx: ServerRequestContext[Any, Any]) -> str:
+def tool_profile(ctx: ServerRequestContext[Any, Any] | None) -> str:
     """The listing a request asked for: "core", "surfer", "full" or comma-separated tool names."""
     query = getattr(getattr(ctx, "request", None), "query_params", None)
     asked = query.get("tools") if query is not None else None
@@ -118,5 +124,9 @@ class ToolListMiddleware(ServerMiddleware[Any]):
             if core:
                 for argument in CORE_HIDDEN_ARGUMENTS.get(name, ()):
                     schema["properties"].pop(argument, None)
-            tools.append({**tool, "inputSchema": schema})
+            tool = {**tool, "inputSchema": schema}
+            if "get_observations" not in shown and tool.get("description"):
+                for said, instead in WITHOUT_OBSERVATIONS.items():
+                    tool["description"] = tool["description"].replace(said, instead)
+            tools.append(tool)
         return {**result, "tools": tools}

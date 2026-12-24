@@ -44,6 +44,10 @@ MAX_SHOWN = 15
 _STOPWORDS = frozenset("a an and at by for from in of on or the to with".split())
 
 
+# Left out for a client whose tool list has no get_observations.
+FIGURES_HINT = "Figures: get_observations. "
+
+
 def plain(text: str) -> str:
     """Lower case, without accents or punctuation, for comparing names."""
     text = unicodedata.normalize("NFKD", text)
@@ -268,7 +272,7 @@ async def find_data(
         "total": len(ordered),
         "dataflows": entries,
         "next": (str(hidden) + " weaker matches: set limit to see them. " if hidden else "")
-        + "Figures: get_observations. Code names, or codes not shown here: describe_data.",
+        + FIGURES_HINT + "Code names, or codes not shown here: describe_data.",
     }
 
 

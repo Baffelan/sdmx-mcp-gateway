@@ -13,6 +13,7 @@ import hashlib
 import io
 import logging
 import xml.etree.ElementTree as ET
+from collections.abc import Awaitable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
@@ -308,6 +309,17 @@ def _empty_shape() -> dict[str, Any]:
     }
 
 
+# How long a probe waits for the provider's data. Slow providers often need
+# more than 10 s, and a probe that gives up costs an LLM client another model
+# step to repeat it. A probe makes at most two data requests one after the
+# other, so it ends within twice this, well under the 120 s of silence after
+# which SDMx Surfer ends a turn.
+DEFAULT_PROBE_TIMEOUT_MS = 30_000
+
+# How long a probe waits for the provider's availability, counted from the
+# start, once the data has arrived. It only adds counts to a non-empty answer.
+AVAILABILITY_WAIT_S = 10.0
+
 PROBE_CACHE_MAX_ENTRIES = 1000
 
 ProbeCache = TtlCache[str, dict[str, Any]]
@@ -336,7 +348,7 @@ async def probe_data_url(
     agency_id: str | None = None,
     sample_limit: int = 5,
     max_distinct_per_dim: int = 10,
-    timeout_ms: int = 10000,
+    timeout_ms: int = DEFAULT_PROBE_TIMEOUT_MS,
     probe_cache: ProbeCache | None = None,
     probe_cache_lock: Any | None = None,
 ) -> dict[str, Any]:
@@ -392,7 +404,7 @@ async def probe_data_url(
     # independent, so they run together: a probe costs the slower of the two,
     # not their sum. availableconstraint is often the slow one (about 2 s on
     # SPC .Stat for a partial key), and an empty answer from it still wins.
-    availability, shape = await asyncio.gather(
+    availability, shape = await _with_availability(
         _preflight_with_availableconstraint(
             client=client,
             data_url=data_url,
@@ -468,6 +480,30 @@ async def probe_data_url(
     return shape
 
 
+async def _with_availability(
+    preflight: Awaitable[dict[str, Any] | None], probe: Awaitable[dict[str, Any]]
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+    """Both answers, giving up on the availability when only its counts are awaited.
+
+    With data in hand, the availability gets until AVAILABILITY_WAIT_S from the
+    start. Without data it says whether the query is empty, so it is awaited in
+    full.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + AVAILABILITY_WAIT_S
+    counting = asyncio.ensure_future(preflight)
+    try:
+        shape = await probe
+        if shape["status"] != "nonempty":
+            return await counting, shape
+        done, _ = await asyncio.wait({counting}, timeout=max(0.0, deadline - loop.time()))
+        return (counting.result() if done else None), shape
+    finally:
+        counting.cancel()
+        # Lets the cancelled request close, and collects an unread exception.
+        await asyncio.gather(counting, return_exceptions=True)
+
+
 async def _probe_via_csv(
     client: SDMXProgressiveClient,
     data_url: str,
@@ -480,9 +516,18 @@ async def _probe_via_csv(
     probe_url = build_probe_url(data_url) if limit else data_url
     timeout_s = timeout_ms / 1000.0
 
-    status_code, csv_text = await client.fetch_data_probe(
-        probe_url, timeout=timeout_s,
-    )
+    try:
+        # The client's timeout is per read; this bounds the whole request.
+        async with asyncio.timeout(timeout_s):
+            status_code, csv_text = await client.fetch_data_probe(probe_url, timeout=timeout_s)
+    except TimeoutError:
+        status_code, csv_text = 0, "timeout"
+
+    if status_code == 0 and csv_text == "timeout":
+        return _error_result(
+            "The provider did not answer within " + format(timeout_s, "g")
+            + " s (timeout_ms). The query itself may be fine."
+        )
 
     if status_code == 0:
         return _error_result("Network or transport error — provider unreachable")
@@ -671,11 +716,13 @@ async def _preflight_with_availableconstraint(
 
     try:
         session = await client._get_session()
-        response = await session.get(
-            url,
-            headers={"Accept": "application/vnd.sdmx.structure+xml;version=2.1"},
-            timeout=timeout_ms / 1000.0,
-        )
+        # The client's timeout is per read; this bounds the whole request.
+        async with asyncio.timeout(timeout_ms / 1000.0):
+            response = await session.get(
+                url,
+                headers={"Accept": "application/vnd.sdmx.structure+xml;version=2.1"},
+                timeout=timeout_ms / 1000.0,
+            )
     except Exception:
         return None
 

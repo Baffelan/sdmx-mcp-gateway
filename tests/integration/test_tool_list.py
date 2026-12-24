@@ -23,7 +23,7 @@ async def test_the_full_listing_has_every_query_tool_and_no_generated_titles(mon
     schema = tools["probe_data_url"].input_schema
     assert "title" not in schema
     assert schema["properties"]["agency_id"] == {"type": "string"}
-    assert schema["properties"]["timeout_ms"] == {"default": 10000, "type": "integer"}
+    assert schema["properties"]["timeout_ms"] == {"default": 30000, "type": "integer"}
 
 
 async def test_the_default_listing_is_short_and_reaches_the_rest():

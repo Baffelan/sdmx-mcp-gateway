@@ -362,8 +362,8 @@ async def get_dataflow_structure(
             "next_steps": [
                 "Code names: get_dimension_codes(dataflow_id, dimension_id)",
                 "Codes and periods with data: get_data_availability(dataflow_id)",
-                "Figures: get_observations(dataflow_id, filters). Checked data URL: "
-                "probe_data_url(dataflow_id, filters)",
+                "Figures: get_observations(dataflow_id, filters)",
+                "Checked data URL: probe_data_url(dataflow_id, filters)",
             ],
         }
 

@@ -2439,7 +2439,7 @@ async def probe_data_url(
     agency_id: str | None = None,
     sample_observations_limit: int = 5,
     max_distinct_values_per_dimension: int = 10,
-    timeout_ms: int = 10000,
+    timeout_ms: int = 30000,
     endpoint: str | None = None,
     ctx: Context[Any, Any] | None = None,
 ) -> ProbeResult:
@@ -2458,7 +2458,7 @@ async def probe_data_url(
         agency_id: Owning agency as given by list_dataflows
         data_url: A complete SDMx data URL to check
         sample_observations_limit, max_distinct_values_per_dimension: Sample size
-        timeout_ms: Time limit
+        timeout_ms: Time limit; the default suits slow providers
         endpoint: Provider key for this call; default: the server's
 
     Returns:

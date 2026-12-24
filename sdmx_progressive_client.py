@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 from mcp.server.mcpserver import Context
 
-from config import SDMX_AGENCY_ID, SDMX_BASE_URL, SDMX_ENDPOINTS
+from config import SDMX_AGENCY_ID, SDMX_BASE_URL, SDMX_ENDPOINTS, get_data_accept
 from models.sdmx_types import (
     AttributeInfo,
     MaintainableRef,
@@ -281,19 +281,20 @@ class SDMXProgressiveClient:
     async def fetch_data_probe(
         self,
         data_url: str,
-        accept: str = "application/vnd.sdmx.data+csv;version=1.0.0",
+        accept: str | None = None,
         timeout: float = 30.0,
     ) -> tuple[int, str]:
         """Fetch data from an SDMX data URL for probing.
 
-        Returns (status_code, response_text), or (0, "") on transport error.
+        Returns (status_code, response_text), (0, "timeout") when the provider
+        did not answer in time, or (0, "") on another transport error.
 
-        A 406 against an SDMx-CSV Accept is retried once as `text/csv`:
-        ECB never implemented the standard type and answers 406, while
-        serving the same data happily as plain CSV. Retrying by observed
-        behaviour rather than by provider name means any provider with the
-        same divergence is handled without a config change.
+        `accept` defaults to the CSV type config.py declares for the endpoint,
+        so ECB, which never implemented the standard type, is asked once. A 406
+        against an SDMx-CSV Accept is still retried once as `text/csv`, for a
+        provider with the same divergence that config does not know about.
         """
+        accept = accept or get_data_accept(self.endpoint_key, "csv")
         session = await self._get_session()
         try:
             response = await session.get(
@@ -311,6 +312,8 @@ class SDMXProgressiveClient:
                     timeout=timeout,
                 )
             return response.status_code, response.text
+        except httpx.TimeoutException:
+            return 0, "timeout"
         except Exception:
             return 0, ""
 
@@ -319,11 +322,14 @@ class SDMXProgressiveClient:
 
         Returns (status_code, text), (413, "") when the answer is too large, or
         (0, "") on a transport error. The body is streamed, so an unexpectedly
-        broad query cannot fill the memory of the shared process. A 406 is
-        retried as text/csv, as in fetch_data_probe.
+        broad query cannot fill the memory of the shared process. The type
+        asked for and the 406 retry are as in fetch_data_probe.
         """
         session = await self._get_session()
-        accepts = ("application/vnd.sdmx.data+csv;version=1.0.0;labels=both", "text/csv")
+        declared = get_data_accept(self.endpoint_key, "csv")
+        accepts = ("text/csv",)
+        if declared != "text/csv":
+            accepts = (declared + ";labels=both", "text/csv")
         try:
             for accept in accepts:
                 async with session.stream(

@@ -1,9 +1,9 @@
 {
-  "last_cycle_id": 1829,
-  "last_cycle_started_at": "2026-12-24T11:40:23+00:00",
-  "last_run": "2026-12-24T12:44Z",
+  "last_cycle_id": 1832,
+  "last_cycle_started_at": "2026-12-24T17:40:23+00:00",
+  "last_run": "2026-12-24T18:42Z",
   "baseline_established": true,
-  "alerted": true,
+  "alerted": false,
   "endpoint_status_at_last_run": {
     "ABS": "provider_down",
     "BIS": "provider_down",
@@ -22,15 +22,14 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "ABS: still provider_down, 30h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape throughout cycles 1820-1829, live recheck matches. Classification stays provider_down -> theirs. Checkpoint carried forward unchanged: escalate again if it reaches ~48h or if the shape changes (e.g. gateway/direct disagree, or it recovers).",
-    "BIS: crossed the ~24h checkpoint this run (28h continuous since last_success 2026-12-23T07:40:23Z). Same HTTP 503 shape as ABS throughout, live recheck matches. Reported in the 2026-12-24T12:44Z incidents.md entry. New checkpoint: escalate again at ~48h continuous or on any shape change/recovery, same pattern as ABS.",
-    "STATSNZ: crossed the ~16h checkpoint set by the prior run (16h0m continuous since last_success 2026-12-23T19:40:23Z). Recommended action repeated this run: verify SDMX_STATSNZ_KEY and the Stats NZ APIM subscription; nothing observable from this routine indicates that has happened yet. Live recheck without the key only gets 401, not the monitor's authenticated 403, so this routine still cannot independently confirm the cause. New checkpoint: if still provider_down next run (~24h continuous) with no human action taken on the key, escalate again. Alert immediately if it recovers.",
-    "ILO: still provider_down, 28h continuous since last_success 2026-12-23T07:40:23Z. Failure shape remains unsettled cycle to cycle (403 <-> 500 alternating on gateway and direct independently; this run's /api/contracts changes showed four more such toggles, all already-broken assertions). Treated as continuing noise within a chronic provider_down, not a new finding; derive.py has classified it provider_down every cycle in the window. No duration-based checkpoint; watching for an actual recovery to healthy as the next real signal.",
-    "ESTAT: single-cycle flap to gateway_issue at cycle 1827 (list_dataflows timed out after 120.0s), recovered by 1828. Matches the documented call-timeout-under-load pattern exactly (same message as the cycle-1821 occurrence two runs ago). Reported in the 2026-12-24T12:44Z incidents.md entry as a known, already-resolved flap, not escalated as a new concern.",
-    "Reported in the 2026-12-24T12:44Z incidents.md entry: BIS (crossed 24h checkpoint), STATSNZ (crossed 16h checkpoint, recommended action repeated), ABS and ILO (continuation, not separately escalated this run), ESTAT (single-cycle flap, known pattern). No endpoint changed status bucket this run.",
+    "ABS: still provider_down, 36h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape, cycles 1829-1832 all provider_down, no change from last run. Checkpoint carried forward unchanged: escalate again if it reaches ~48h or if the shape changes.",
+    "BIS: still provider_down, 34h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape as ABS, no change from last run's crossing of the 24h checkpoint. Checkpoint carried forward unchanged: escalate again at ~48h continuous or on any shape change/recovery.",
+    "STATSNZ: still provider_down, 22h continuous since last_success 2026-12-23T19:40:23Z. Has not yet reached the ~24h checkpoint set by the prior run; expected to cross it next run (~28h by then). No human action on SDMX_STATSNZ_KEY observable from this routine. Checkpoint carried forward: escalate at ~24h continuous (likely next run) if still down, or immediately on recovery.",
+    "ILO: still provider_down, 34h continuous since last_success 2026-12-23T07:40:23Z. This cycle's /api/contracts changes showed four more 403<->500 toggles (references:children, references:none, references:parents, references:parentsandsiblings), all already-broken assertions, same alternating pattern as previous runs. Treated as continuing noise within a chronic provider_down, not a new finding. No duration-based checkpoint; watching for an actual recovery to healthy as the next real signal.",
+    "No endpoint changed status bucket between cycle 1829 and cycle 1832 (checked all intermediate cycles 1830, 1831 via /api/history: no flapping). No contract change beyond the known ILO toggle. No checkpoint reached this run. monitor healthy (stale: false, gateway_up: true). This run ends in 'no change', no report entry written, per the skill's silence rule.",
     "Housekeeping (actionable, recommended, still outstanding over multiple runs): this skill's documented 'Network access' allowlist predates STATEC, NBB and FSO being added as endpoints and does not list their hosts (lustat.statec.lu, nsidisseminate-stat.nbb.be, disseminate.stats.swiss).",
     "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', sitting on a commit history that diverges from main far upstream and cannot be cleanly merged as-is). Reconfirmed still present this run via git ls-remote. Not something this routine can fix without rewriting history; flagging for a human to prune.",
-    "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s, reconfirmed again this run from the cycle-1827 message text. Worth correcting the skill doc's number; does not affect any finding in this run.",
+    "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s, reconfirmed from the cycle-1827 message text in a prior run. Worth correcting the skill doc's number; does not affect any finding in this run.",
     "Architectural facts, not incidents, assumed stable (when the endpoint is otherwise healthy): ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped) when the endpoint's direct path is otherwise up.",
     "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead."
   ]

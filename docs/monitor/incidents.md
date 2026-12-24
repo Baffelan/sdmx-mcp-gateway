@@ -4,6 +4,95 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-24T12:44Z - cycle 1829
+
+Previous state for comparison: `last_cycle_id` 1826, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ `provider_down`, all other eleven `healthy`, from this
+routine's own prior run (branch `claude/sleepy-dijkstra-5icyou`, this same
+branch, already merged into `main`). Current cycle 1829, `stale: false`,
+`gateway_up: true`, `drift: []`. Scanned `/api/history?hours=48` across cycles
+1827-1829 (the gap between runs).
+
+**Changed:** no endpoint moved to a different status bucket between last run
+and now. ABS, BIS, ILO and STATSNZ are all still `provider_down`; the other
+ten are all still `healthy`. Reported anyway: BIS and STATSNZ each crossed an
+explicit duration checkpoint the previous run set for itself, and ESTAT had a
+single-cycle flap matching its known, already-documented pattern.
+
+**BIS: crossed the ~24h-continuous checkpoint** the previous run flagged
+("will likely cross its own ~24h mark next run; check then"). `last_success`
+2026-12-23T07:40:23Z; cycle 1829 started 2026-12-24T11:40:23Z, 28h0m later.
+Same HTTP 503 shape on every check across cycles 1820-1829: gateway metadata
+`Error: 503 Service Temporarily Unavailable`, gateway data `probe status:
+error; HTTP 503`, direct metadata/data/json all `HTTP 503`. **Live recheck:**
+`GET https://stats.bis.org/api/v1/dataflow/BIS/all/latest` -> `503`, same as
+the monitor. **Classification:** `provider_down`, theirs; gateway and direct
+paths agree every cycle, so nothing points at a gateway bug. **Could not
+determine:** whether this is a prolonged provider maintenance window or an
+unannounced outage; BIS gives no status page this routine can check from here.
+
+**STATSNZ: crossed the next checkpoint** the previous run set explicitly ("if
+still provider_down next run (~16h continuous) with no human action taken on
+the key, escalate again and note the key has not yet been checked").
+`last_success` 2026-12-23T19:40:23Z; cycle 1829 started 2026-12-24T11:40:23Z,
+exactly 16h0m later. Same shape every cycle since cycle 1822: gateway
+metadata `Error: 403 Forbidden`, gateway data `probe status: error; HTTP 403`,
+direct metadata/data `HTTP 403` (direct json stays `skipped` by design).
+**Live recheck:** this routine still has no access to `SDMX_STATSNZ_KEY`; an
+unauthenticated `GET
+https://api.data.stats.govt.nz/rest/dataflow/STATSNZ/all/latest?format=xml`
+returns `401` (no key at all), not the monitor's authenticated `403`, so this
+still cannot independently confirm or refute the key being rejected. **Could
+not determine:** whether `SDMX_STATSNZ_KEY` has expired, been revoked, or the
+Stats NZ APIM subscription itself has a problem. **Recommended action:**
+repeating the previous run's recommendation, since nothing in reach of this
+routine suggests a human has checked the key yet -> verify `SDMX_STATSNZ_KEY`
+and the Stats NZ APIM subscription status. Next checkpoint: escalate again at
+~24h continuous if still down with no action taken, or immediately on
+recovery.
+
+**ABS: still `provider_down`, 30h continuous** since `last_success`
+2026-12-23T05:40:23Z. Same HTTP 503 shape throughout cycles 1820-1829. Live
+recheck: direct `503`, matching. Not separately escalated this run -> the
+previous checkpoint was ~48h continuous or a shape change, neither of which
+has happened; continuing toward the 48h mark.
+
+**ILO: still `provider_down`, 28h continuous** since `last_success`
+2026-12-23T07:40:23Z. Failure shape remains unsettled cycle to cycle:
+contract changes this cycle show four ILO assertions toggling `403` <-> `500`
+(`references:all`, `references:descendants`, `references:parentsandsiblings`:
+`403` -> `500`; `references:none`: `500` -> `403`), continuing the same
+unsettled pattern documented since cycle 1820, not a new condition. Live
+recheck: direct `403`, matching this cycle's observed shape.
+**Classification:** `provider_down`, theirs; no cycle in this window shows the
+gateway path succeeding while direct fails, or vice versa, so there is still
+no sign of a gateway-side bug. Watching for an actual recovery to `healthy` as
+the next real signal, not duration alone.
+
+**ESTAT: single-cycle flap at cycle 1827** (`healthy` -> `gateway_issue` ->
+`healthy` by 1828): `gateway metadata: tool call list_dataflows timed out
+after 120.0s`. This matches the documented pattern exactly (the call-timeout
+deadline firing under load, working as designed), same message as the
+cycle-1821 occurrence reported two runs ago. Not a new concern; already
+resolved by the next cycle.
+
+**Contract changes this cycle** (`/api/contracts` `changes` array, computed
+against the prior cycle): the four ILO rows above, all within the
+already-chronic `provider_down` state. The full contract matrix confirms
+`broken` verdicts are confined to ABS, BIS, ILO and STATSNZ this cycle,
+matching their outages; no other endpoint shows a `broken` or
+`capability_appeared` row.
+
+**Housekeeping, carried forward, still outstanding:** the skill's documented
+"Network access" allowlist still predates STATEC, NBB and FSO
+(`lustat.statec.lu`, `nsidisseminate-stat.nbb.be`, `disseminate.stats.swiss`).
+The unmerged branch `claude/sleepy-dijkstra-1odcgk` (one ALERT commit, cycle
+1624, diverged history) is still present on origin, reconfirmed this run via
+`git ls-remote`; still flagged for a human to prune, not something this
+routine can fix. The skill doc's "flapped" note for ESTAT still says the
+timeout threshold is 60s; the monitor's actual messages (including this run's,
+above) confirm it is 120s.
+
 ## 2026-12-24T06:44Z - cycle 1826
 
 Previous state for comparison: `last_cycle_id` 1823, `endpoint_status_at_last_run`

@@ -1,0 +1,111 @@
+"""Server middleware for tools/list: compact schemas and a short "core" listing.
+
+Clients re-send the whole tool list to the model on every step, so its size is
+the largest part of the bill (ABS cost test, December 2026: 56-67% of input).
+
+Two listings exist. ``full`` lists every tool and is the default, because
+applications such as SDMx Surfer call tools by name from code. ``core`` lists
+four entry points: a search, a longer description, the figures, and
+``more_tools``, which describes and runs the rest. An HTTP client picks one with
+``/mcp?tools=core``, or names the tools it wants: ``/mcp?tools=find_data,probe_data_url``.
+The SDMX_TOOL_PROFILE environment variable sets the default. Only the listing
+differs: every tool stays callable under both, and nothing is kept per session.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
+
+CORE_TOOLS = ("find_data", "describe_data", "get_observations", "more_tools")
+# Listed only in the core listing: the full one has separate tools for the same.
+CORE_ONLY = ("find_data", "describe_data", "more_tools")
+# Arguments the core listing leaves out. They keep working when given.
+CORE_HIDDEN_ARGUMENTS = {
+    # find_data writes the owning agency into the dataflow id where it is needed.
+    "get_observations": ("agency_id", "max_observations"),
+}
+
+
+def tool_profile(ctx: ServerRequestContext[Any, Any]) -> str:
+    """The listing a request asked for: "core", "full" or comma-separated tool names."""
+    query = getattr(getattr(ctx, "request", None), "query_params", None)
+    asked = query.get("tools") if query is not None else None
+    return (asked or os.environ.get("SDMX_TOOL_PROFILE") or "full").strip().lower()
+
+
+def listed_names(profile: str, available: set[str]) -> set[str]:
+    """The tools a listing shows. A profile naming no known tool gets the full one."""
+    if profile == "core":
+        return available & {*CORE_TOOLS, "run_sdmx_script"}
+    named = available & {name.strip() for name in profile.split(",")}
+    return named or available - set(CORE_ONLY)
+
+
+def compact_schema(schema: Any) -> Any:
+    """An argument schema without generated titles and null alternatives.
+
+    ``{"anyOf": [{"type": "string"}, {"type": "null"}], "default": null}`` becomes
+    ``{"type": "string"}``: the argument is optional because it is not in
+    ``required``. The server keeps accepting an explicit null.
+    """
+    if isinstance(schema, list):
+        return [compact_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    out: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "title" and isinstance(value, str):
+            continue
+        if key == "default" and value is None:
+            continue
+        if key == "properties" and isinstance(value, dict):
+            # Property names are data: one may itself be called "title".
+            out[key] = {name: compact_schema(sub) for name, sub in value.items()}
+        else:
+            out[key] = compact_schema(value) if key not in ("enum", "const", "default") else value
+    options = out.get("anyOf")
+    if isinstance(options, list):
+        kept = [o for o in options if o != {"type": "null"}]
+        if len(kept) == 1 and isinstance(kept[0], dict):
+            del out["anyOf"]
+            out = {**kept[0], **out}
+        else:
+            out["anyOf"] = kept
+    return out
+
+
+class ToolListMiddleware(ServerMiddleware[Any]):
+    """Filter tools/list by profile and compact each input schema."""
+
+    def __init__(self, core_instructions: str | None = None) -> None:
+        self.core_instructions = core_instructions
+
+    async def __call__(self, ctx: ServerRequestContext[Any, Any], call_next: CallNext) -> HandlerResult:
+        result = await call_next(ctx)
+        if ctx.method not in ("tools/list", "initialize", "server/discover"):
+            return result
+        profile = tool_profile(ctx)
+        core = profile == "core"
+        if hasattr(result, "model_dump"):
+            result = result.model_dump(by_alias=True, mode="json", exclude_none=True)
+        if ctx.method != "tools/list":
+            if core and self.core_instructions and isinstance(result, dict):
+                return {**result, "instructions": self.core_instructions}
+            return result
+        if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
+            return result
+        shown = listed_names(profile, {tool["name"] for tool in result["tools"]})
+        tools = []
+        for tool in result["tools"]:
+            name = tool["name"]
+            if name not in shown:
+                continue
+            schema = compact_schema(tool.get("inputSchema"))
+            if core:
+                for argument in CORE_HIDDEN_ARGUMENTS.get(name, ()):
+                    schema["properties"].pop(argument, None)
+            tools.append({**tool, "inputSchema": schema})
+        return {**result, "tools": tools}

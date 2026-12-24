@@ -214,13 +214,13 @@ class TestUrlParsing:
         url_b = "https://example.org/rest/data/DF/A?endPeriod=2024&startPeriod=2020"
         assert normalize_query_fingerprint(url_a) == normalize_query_fingerprint(url_b)
 
-    def test_build_probe_url_adds_first_n(self):
+    def test_build_probe_url_asks_for_the_latest_observation(self):
         from tools.probing_tools import build_probe_url
 
         probe = build_probe_url(
             "https://example.org/rest/data/DF/A.FJ?startPeriod=2020"
         )
-        assert "firstNObservations=1" in probe
+        assert "lastNObservations=1" in probe
 
     def test_build_probe_url_preserves_existing_params(self):
         from tools.probing_tools import build_probe_url
@@ -230,7 +230,7 @@ class TestUrlParsing:
         )
         assert "startPeriod=2020" in probe
         assert "endPeriod=2024" in probe
-        assert "firstNObservations=1" in probe
+        assert "lastNObservations=1" in probe
 
 
 class TestCsvParsing:

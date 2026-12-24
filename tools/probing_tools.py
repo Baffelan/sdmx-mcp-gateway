@@ -131,15 +131,17 @@ def normalize_query_fingerprint(url: str) -> str:
 
 
 def build_probe_url(url: str) -> str:
-    """Add firstNObservations=1 to an SDMX data URL for lightweight probing.
+    """Add lastNObservations=1 to an SDMX data URL for lightweight probing.
 
-    If the URL already has firstNObservations, it is left unchanged.
+    The last observation, because callers read the sample as the current
+    value; the first one once passed for the latest month of a series.
+    If the URL already limits its observations, it is left unchanged.
     """
     parsed = urlparse(url)
     qs = parse_qs(parsed.query, keep_blank_values=True)
 
-    if "firstNObservations" not in qs:
-        qs["firstNObservations"] = ["1"]
+    if "firstNObservations" not in qs and "lastNObservations" not in qs:
+        qs["lastNObservations"] = ["1"]
 
     flat: list[tuple[str, str]] = []
     for k in sorted(qs.keys()):
@@ -154,6 +156,22 @@ def build_probe_url(url: str) -> str:
         urlencode(flat),
         "",
     ))
+
+
+def _unlimited_probe_url(url: str) -> str | None:
+    """The probe to repeat when a period-bounded one came back empty, or None.
+
+    OECD applies lastNObservations to the whole series and the period
+    afterwards, so a query whose period ended before the series did answers
+    404 although it has data. Only the unlimited query is safe then.
+    """
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query, keep_blank_values=True)
+    if "endPeriod" not in qs:
+        return None
+    if "firstNObservations" in qs or "lastNObservations" in qs:
+        return None
+    return url
 
 
 def parse_csv_probe_response(
@@ -397,8 +415,28 @@ async def probe_data_url(
         _cache_put(cache, cache_key, result, probe_cache_lock)
         return result
 
+    if shape["status"] == "empty" and (unlimited := _unlimited_probe_url(data_url)):
+        shape = await _probe_via_csv(
+            client=client,
+            data_url=unlimited,
+            sample_limit=sample_limit,
+            max_distinct_per_dim=max_distinct_per_dim,
+            timeout_ms=timeout_ms,
+            limit=False,
+        )
+
     if shape["status"] == "error":
         shape["query_fingerprint"] = fingerprint
+        return shape
+
+    if shape["status"] == "empty":
+        shape["query_fingerprint"] = fingerprint
+        if availability is not None and availability.get("observation_count"):
+            shape["notes"].append(
+                "The provider's availability lists " + str(availability["observation_count"])
+                + " observations for this query, but its data service returned none."
+            )
+        _cache_put(cache, cache_key, shape, probe_cache_lock)
         return shape
 
     if availability is not None and availability.get("observation_count") is not None:
@@ -414,9 +452,14 @@ async def probe_data_url(
                 shape["time_period_count"], -(-observation_count // series_count)
             )
         shape["notes"].append(
-            "Observation count from the exact availableconstraint; time_period_count "
-            "is observations per series (exact for one series or a balanced panel). "
-            "The CSV probe fetched one observation per series, for sample shape only."
+            "Counts come from the provider's availability; time_period_count is per series. "
+            "The sample is the latest observation of each series."
+        )
+    elif build_probe_url(data_url) != data_url and shape["has_time_dimension"]:
+        # One observation per series was fetched and nothing else counted them.
+        shape["notes"].append(
+            "observation_count and time_period_count cover only the latest observation of "
+            "each series, not the whole query: this provider gives no counts."
         )
 
     shape["query_fingerprint"] = fingerprint
@@ -431,9 +474,10 @@ async def _probe_via_csv(
     sample_limit: int,
     max_distinct_per_dim: int,
     timeout_ms: int,
+    limit: bool = True,
 ) -> dict[str, Any]:
     """Fetch lightweight CSV data and derive probe shape metadata."""
-    probe_url = build_probe_url(data_url)
+    probe_url = build_probe_url(data_url) if limit else data_url
     timeout_s = timeout_ms / 1000.0
 
     status_code, csv_text = await client.fetch_data_probe(
@@ -453,7 +497,9 @@ async def _probe_via_csv(
         result = _error_result(
             "Provider returned HTTP " + str(status_code)
         )
-        result["notes"] = ["HTTP " + str(status_code) + " from provider."]
+        excerpt = " ".join(csv_text.split())[:200]
+        detail = ": " + excerpt if excerpt and not excerpt.startswith("<") else "."
+        result["notes"] = ["HTTP " + str(status_code) + " from provider" + detail]
         return result
 
     shape = parse_csv_probe_response(

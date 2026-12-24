@@ -825,6 +825,63 @@ class DimensionSummary(BaseModel):
     )
 
 
+class ObservationsResult(BaseModel):
+    """Result from get_observations() tool."""
+
+    status: ProbeStatus = Field(
+        description="nonempty, empty (no observations match) or error (says nothing about the data)"
+    )
+    citation: str = Field(
+        default="", description="Finished source line with a link; include it with any figure"
+    )
+    data_url: Optional[str] = Field(
+        default=None, description="The query that failed; a successful one is linked in `citation`"
+    )
+    shared: dict[str, str] = Field(
+        default_factory=dict,
+        description="Dimensions and attributes (unit, base period, status) true of every row, "
+        "as 'CODE: label' where the provider gives labels",
+    )
+    labels: dict[str, dict[str, str]] = Field(
+        default_factory=dict, description="Names of the codes in `rows`, by column, if not there"
+    )
+    columns: list[str] = Field(default_factory=list, description="Column names of `rows`")
+    rows: list[list[Any]] = Field(
+        default_factory=list, description="Observations, oldest first within each series"
+    )
+    observation_count: int = Field(default=0, description="Observations found, before truncation")
+    truncated: bool = Field(default=False, description="Whether rows were left out")
+    notes: list[str] = Field(default_factory=list, description="Warnings to respect when reporting")
+
+
+class FindDataResult(BaseModel):
+    """Result from find_data() tool."""
+
+    total: int = Field(description="Matching dataflows")
+    dataflows: list[dict[str, Any]] = Field(
+        description="Best first: id, name and, for the first few, the codes with data by "
+        "dimension (or how many there are) and the period covered"
+    )
+    next: str = Field(description="What to call next")
+
+
+class DescribeDataResult(BaseModel):
+    """Result from describe_data() tool."""
+
+    id: str
+    name: Optional[str] = None
+    description: Optional[str] = None
+    version: Optional[str] = None
+    period: Optional[str] = Field(default=None, description="Period covered by the data")
+    observations: Optional[int] = None
+    dimensions: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="In key order: id, codes_with_data, codes_in_codelist and codes with names",
+    )
+    attributes: Optional[str] = None
+    next: Optional[str] = Field(default=None, description="What to call next, or the error")
+
+
 class SampleObservation(BaseModel):
     """A single observation from the probe sample."""
 

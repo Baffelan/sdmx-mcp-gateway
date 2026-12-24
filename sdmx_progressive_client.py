@@ -93,6 +93,10 @@ class DetailLevel(Enum):
     FULL = "full"  # Include all codes and constraints
 
 
+# Largest body get_observations reads from a provider.
+MAX_OBSERVATIONS_BYTES = 5_000_000
+
+
 @dataclass
 class DataflowOverview:
     """Lightweight dataflow information."""
@@ -309,6 +313,36 @@ class SDMXProgressiveClient:
             return response.status_code, response.text
         except Exception:
             return 0, ""
+
+    async def fetch_observations_csv(self, data_url: str, timeout: float = 30.0) -> tuple[int, str]:
+        """Fetch labelled SDMx-CSV, giving up once the body passes MAX_OBSERVATIONS_BYTES.
+
+        Returns (status_code, text), (413, "") when the answer is too large, or
+        (0, "") on a transport error. The body is streamed, so an unexpectedly
+        broad query cannot fill the memory of the shared process. A 406 is
+        retried as text/csv, as in fetch_data_probe.
+        """
+        session = await self._get_session()
+        accepts = ("application/vnd.sdmx.data+csv;version=1.0.0;labels=both", "text/csv")
+        try:
+            for accept in accepts:
+                async with session.stream(
+                    "GET",
+                    data_url,
+                    headers={"Accept": accept, "Accept-Language": "en"},
+                    timeout=timeout,
+                ) as response:
+                    if response.status_code == 406 and accept != accepts[-1]:
+                        continue
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        body += chunk
+                        if len(body) > MAX_OBSERVATIONS_BYTES:
+                            return 413, ""
+                    return response.status_code, body.decode("utf-8", errors="replace")
+        except Exception as exc:
+            logger.info("could not fetch %s: %s", data_url, exc)
+        return 0, ""
 
     async def resolve_dataflow_agency(
         self,
@@ -687,12 +721,15 @@ class SDMXProgressiveClient:
         agency_id: str | None = None,
         version: str = "latest",
         search_term: str | None = None,
-        limit: int = 50,
+        limit: int | None = None,
         ctx: Context[Any, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Get codes for a specific dimension.
         This is the third level - drilling down into specific dimensions.
+
+        Every code is returned unless `limit` is given: callers page through the
+        list and report its size, so a silent cap would hide codes.
         """
         # Get structure summary to find codelist reference
         summary = await self.get_structure_summary(dataflow_id, agency_id, version, ctx)
@@ -729,6 +766,19 @@ class SDMXProgressiveClient:
 
         # Fetch the codelist
         cl_ref = dimension.codelist_ref
+        cache_key = "codes_" + "_".join([cl_ref["agency"], cl_ref["id"], cl_ref["version"]])
+        whole_list = search_term is None and limit is None
+        cached_codes = self._cache.get(cache_key) if whole_list else None
+        if cached_codes is not None:
+            return {
+                "dimension_id": dimension_id,
+                "position": dimension.position,
+                "codelist": cl_ref,
+                "total_codes": len(cached_codes),
+                "codes": cached_codes,
+                "truncated": False,
+                "search_term": None,
+            }
         cl_url = f"{self.base_url}/codelist/{cl_ref['agency']}/{cl_ref['id']}/{cl_ref['version']}"
 
         if ctx:
@@ -759,16 +809,22 @@ class SDMXProgressiveClient:
 
                 codes.append({"id": code_id, "name": name})
 
-                if len(codes) >= limit:
+                if limit is not None and len(codes) >= limit:
                     break
 
+            if whole_list and not codes:
+                # OECD sometimes answers 200 without codes when several requests
+                # arrive together. Neither an answer nor something to cache.
+                raise ValueError("the provider returned codelist " + cl_ref["id"] + " without codes")
+            if whole_list:
+                self._cache.put(cache_key, codes)
             return {
                 "dimension_id": dimension_id,
                 "position": dimension.position,
                 "codelist": cl_ref,
                 "total_codes": len(codes),
                 "codes": codes,
-                "truncated": len(codes) == limit,
+                "truncated": limit is not None and len(codes) == limit,
                 "search_term": search_term,
             }
 

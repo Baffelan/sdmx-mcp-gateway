@@ -1,0 +1,38 @@
+{
+  "abs": {
+    "endpoint": "ABS",
+    "questions": {
+      "d1": "Find the ABS CPI dataflow and describe its dimensions",
+      "d2": "Which ABS dataflows relate to CPI?",
+      "d3": "Find an ABS dataflow related to unemployment and inspect its structure",
+      "r1": "What is the latest monthly All groups CPI index number for Australia?",
+      "r2": "What is the latest seasonally adjusted unemployment rate for each Australian state?",
+      "r3": "How has the estimated resident population of Melbourne changed over the last 10 years?",
+      "c1": "Compare annual CPI inflation with wage price index growth for Australia over the last 5 years"
+    }
+  },
+  "oecd": {
+    "endpoint": "OECD",
+    "questions": {
+      "d1": "Find the OECD CPI dataflow and describe its dimensions",
+      "d2": "Which OECD dataflows relate to CPI?",
+      "d3": "Find an OECD dataflow related to unemployment and inspect its structure",
+      "r1": "According to the OECD, what is the latest monthly all items CPI index number for Australia?",
+      "r2": "According to the OECD, what is the latest seasonally adjusted monthly unemployment rate for each G7 country?",
+      "r3": "According to the OECD, how has the population of the Melbourne functional urban area changed over the last 10 years?",
+      "c1": "Using OECD data, compare annual CPI inflation with average annual wage growth for Australia over the last 5 years"
+    }
+  },
+  "spc": {
+    "endpoint": "SPC",
+    "questions": {
+      "d1": "Find the SPC CPI dataflow and describe its dimensions",
+      "d2": "Which SPC dataflows relate to CPI?",
+      "d3": "Find an SPC dataflow related to unemployment and inspect its structure",
+      "r1": "What is the latest monthly all items CPI index number for Fiji?",
+      "r2": "What is the latest unemployment rate for each Pacific Island country?",
+      "r3": "How has the population of Fiji changed over the last 10 years?",
+      "c1": "Compare annual CPI inflation with population growth for Fiji over the last 5 years"
+    }
+  }
+}

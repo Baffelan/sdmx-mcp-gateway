@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-An MCP server (`mcp.server.mcpserver.MCPServer`, MCP Python SDK v2, `mcp[cli]>=2.3,<3`) that lets LLM clients explore SDMX 2.1 statistical APIs step by step: dataflows, then structure, codes, availability, query building, and probing. It fetches only what each step needs, instead of pulling `references=all`. It exposes 20 read-only tools (plus the experimental `run_sdmx_script`, see Code mode), 4 resources (`sdmx://…`) and 4 prompts. It serves both 2025-era clients (handshake) and 2026-07-28 stateless clients; the monitor and SDMx Surfer still use 2025-era clients. Production runs `--stateless` (Dockerfile): no session IDs, so a redeploy cannot strand a client with "Session not found"; keep it that way, since no tool relies on per-session state.
+An MCP server (`mcp.server.mcpserver.MCPServer`, MCP Python SDK v2, `mcp[cli]>=2.3,<3`) that lets LLM clients explore SDMX 2.1 statistical APIs step by step: dataflows, then structure, codes, availability, query building, and probing. It fetches only what each step needs, instead of pulling `references=all`. It exposes 21 read-only tools (plus `more_tools` in the short listing, see Tool listings, and the experimental `run_sdmx_script`, see Code mode), 4 resources (`sdmx://…`) and 4 prompts. It serves both 2025-era clients (handshake) and 2026-07-28 stateless clients; the monitor and SDMx Surfer still use 2025-era clients. Production runs `--stateless` (Dockerfile): no session IDs, so a redeploy cannot strand a client with "Session not found"; keep it that way, since no tool relies on per-session state.
 
 A separate service, `monitor/`, is a FastAPI health monitor. It checks the deployed gateway over MCP and checks each provider directly. It never imports gateway code.
 
@@ -30,6 +30,8 @@ MCP call → @mcp.tool wrapper (main_server.py)
 - **Impl modules:**
   - `tools/sdmx_tools.py`: listing, structure, codes, availability, validation, key/URL building.
   - `tools/probing_tools.py`: `probe_data_url`, `suggest_nonempty_queries`.
+  - `tools/find_data.py`: `find_data`, `describe_data`, plus reading names in filters (`read_filters`) and explaining empty queries (`explain_empty`) for `get_observations`.
+  - `tools/observations.py`: `get_observations`, the only tool meant to supply figures for an answer.
   - `tools/reference_metadata.py`: reference metadata.
   - `tools/developer_tools.py` is unreferenced. It is dead code.
 - **Endpoints.** `config.py:SDMX_ENDPOINTS` is the provider registry: SPC (default), FBOS, SBS, ECB, UNICEF, IMF, OECD, ESTAT, ILO, ABS, BIS, STATSNZ, FSO, STATEC, NBB. Each entry also holds the provider's quirks (`constraints.single_flow/bulk`, `references_support`, `auth`, `default_query_params`, `data_formats`, `metadata`, `dataflow_agency`). Put new provider behaviour in this config, not in `if ep == "X"` branches. Endpoints cannot be switched at runtime:
@@ -49,6 +51,12 @@ MCP call → @mcp.tool wrapper (main_server.py)
   - `CODE_MODE_TOOLS` in `main_server.py` lists the exposed tools; `tests/integration/test_code_mode_tools.py` fails when a new tool is missing from it.
   - `CodeModeRunner` limits per script: 25 host calls, 4 in flight, 60 s wall clock, 128 MiB heap, 16 KiB print output. Host exceptions surface in the script as catchable `RuntimeError("sdmx.<name> failed: …")`.
   - `render_api()` generates the tool description from the bound tools' signatures and docstrings, so tool docstrings feed code mode too.
+- **Tool listings (`tool_list_middleware.py`).** Clients re-send the tool list to the model on every step, so its size dominates cost.
+  - `full` (default) lists every tool. SDMx Surfer calls tools by name from code and checks the listing against its contract (`docs/gateway-contract.md` in `sdmx-surfer-core`), so `/mcp` must stay full.
+  - `core` lists four entry points (`CORE_TOOLS`): `find_data`, `describe_data`, `get_observations`, and `more_tools`, which describes and runs the rest. It has its own server instructions (`_CORE_INSTRUCTIONS`). `CORE_ONLY` tools are absent from the full list and from code mode. HTTP clients ask for it with `/mcp?tools=core`; `SDMX_TOOL_PROFILE=core` makes it the default. Both also take tool names, `/mcp?tools=find_data,probe_data_url`, for an application that needs its own short list. Only the listing differs, and nothing is kept per session.
+  - `find_data` is the short version: it attaches dimensions, codes with data and period to the best matches, within `DETAIL_CHARS`. `describe_data` is the longer one. A code list is given whole or replaced by its count, never cut without saying so, and weak matches are counted. A match on the topic's rarest word always stays listed: cutting it once hid newer data.
+  - `search_details` in `config.py` limits how many matches are detailed for a provider that rate-limits (OECD: 1).
+  - The middleware also strips generated titles and null alternatives from input schemas. `tests/integration/test_tool_list.py` caps the size of the list.
 - **Monitor (`monitor/`).**
   - `main.py` holds the `create_app()` FastAPI app and the APScheduler job. `cycle.py:run_cycle` runs one round of checks:
     - `checks_gateway.py` calls the gateway over MCP: `list_dataflows(fresh=True)`, `probe_data_url`, `list_available_endpoints`.
@@ -66,6 +74,7 @@ MCP call → @mcp.tool wrapper (main_server.py)
 - `prompts/`, `resources/`: plain-string content wrapped by `main_server.py`.
 - `tests/unit`, `tests/integration`: offline tests. `tests/e2e`: live network tests. `tests/scripts`: manual print-driven scripts with no assertions; they are not real tests.
 - `monitor/`: a separate uv project, with its own `pyproject.toml`, `uv.lock`, `tests/`, `Dockerfile` and `railway.json`.
+- `benchmarks/`: the cost and accuracy benchmark modelled on the ABS cost test (`run.py`, `report.py`, `score.py`; see `benchmarks/README.md`). It spends model usage; it is not part of the tests or the image.
 - `docs/monitor/`: `incidents.md` and `triage-state.json`, written by the `.claude/skills/monitor-triage` scheduled agent. Commits prefixed `ALERT:` or `monitor triage:` come from that agent.
 
 ## Development Commands
@@ -100,7 +109,7 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
 
   - `ctx` comes last and is optional. `endpoint` is the per-call override.
   - The return type is a schema from `models/schemas.py`. `get_codelist` still returns a `dict`.
-  - The tool docstring is what the LLM reads as the tool description, so keep its `Args:` and `Returns:` sections accurate and instructive.
+  - The tool docstring is what the LLM reads as the tool description, and every client pays for it on every model step. Keep its `Args:` and `Returns:` accurate and as short as they can be; put background in comments.
 - **Errors are returned as data, not raised.**
   - Impl dicts carry an `"error"` key. Wrappers turn it into a result with `next_step="Error: …"`.
   - `Error:`-prefixed notes separate an unknown ID from an empty result.
@@ -113,12 +122,14 @@ Bare `uv run pytest` from the root runs `tests/` (`testpaths`) minus `tests/scri
 - **Async throughout.** `ctx.info(...)` (deprecated MCP logging; emits `MCPDeprecationWarning` and is dropped for 2026-era clients that did not opt in) and `ctx.report_progress(...)` are the progress channels.
 - **Tool annotations.** Every query tool uses `@mcp.tool(annotations=_READ_ONLY_QUERY)` (`readOnlyHint`, `idempotentHint`, `openWorldHint`), which lets clients run them in parallel and auto-approve them. Keep it on new read-only tools.
 - **Every tools/call goes through `ToolCallMiddleware`** (`tool_call_middleware.py`, registered via `MCPServer(middleware=[...])`):
-  - It re-serialises JSON text content compactly. The SDK hard-codes `indent=2`, and LLM clients feed that text to the model, so this saves ~30% of result tokens. `structuredContent` is untouched.
-  - It logs one JSON line per call on the `sdmx.usage` logger: tool, endpoint, dataflow_id, client name, ms, bytes, outcome. When the client name is unknown (a 2025-era client on the stateless transport sends it only with `initialize`), the line carries `user_agent` instead. Never add other argument values (keywords, filters) to that line.
+  - It re-serialises JSON text content compactly and drops null object fields. The SDK hard-codes `indent=2`, and LLM clients feed that text to the model, so this saves ~30% of result tokens. `structuredContent` is untouched.
+  - It logs one JSON line per call on the `sdmx.usage` logger: tool, endpoint, dataflow_id, client name, ms, bytes, outcome. When the client name is unknown (a 2025-era client on the stateless transport sends it only with `initialize`), the line carries `user_agent` instead. A tool run through `more_tools` appears as `runs`. Never add other argument values (keywords, filters) to that line.
 - **Model steps are the real cost for LLM clients.** Each step re-sends the client's prompt and tool definitions. Prefer tool options that let one call answer what used to need two dependent calls:
   - `probe_data_url(dataflow_id, filters)` builds the URL with `build_data_url` and returns it as `data_url`.
   - `get_dataflow_structure(include_availability=True)` attaches availability.
   - Keep the MCPServer `instructions` describing this shortest path.
+- **Figures come with provenance.** `get_observations` never returns values without `citation` (which carries the link), period and unit, and warns about mixed units, unfiltered dimensions, differing latest periods and truncation. Do not add an option that drops them, and do not point models at probe samples for figures. A name in a filter is read only when it is exact, and the reading is reported; anything else lists near matches instead of guessing.
+- **OECD applies `firstNObservations`/`lastNObservations` to the whole series before the period.** Combined with `startPeriod` (first) or `endPeriod` (last) it answers 404 for data that exists. `probe_data_url` samples the last observation (callers read the sample as the current value) and repeats an empty probe with an end period without that limit; `get_observations` trims to `last_n` itself when there is an end period.
 - **Fetched URLs must stay on the endpoint's origin.** `_data_url_refusal` in `main_server.py` guards every tool that takes a caller-supplied URL (`probe_data_url`, `suggest_nonempty_queries`), with a prefix match on `scheme://host/` of the endpoint's `base_url`. Any new tool that fetches a caller-supplied URL must call it: the public gateway would otherwise fetch arbitrary hosts (SSRF), including from code-mode scripts.
 - **Logging.** Use `logging`, never `print` or direct writes to stdout: in STDIO mode stdout carries JSON-RPC, and every log goes to stderr. In HTTP mode `main()` (`_configure_http_logging`) sends INFO and below, usage lines included, to stdout and WARNING and above to stderr, one plain line per record, because Railway labels every stderr line an error.
 - **Environment.** Settings are read from the environment at import time (`config.py`, `sdmx_progressive_client.py`). Nothing loads `.env` automatically.

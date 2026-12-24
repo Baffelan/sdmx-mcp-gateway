@@ -4,14 +4,15 @@ MCPServer serialises a tool's Pydantic result into the text content with
 ``indent=2``. Clients such as the Vercel AI SDK hand that text to the model, so
 the indentation is paid for in tokens on every later model step (about 30% of
 a typical result). The middleware re-serialises JSON text content without
-whitespace; ``structuredContent`` is left untouched.
+whitespace or null fields; ``structuredContent`` is left untouched.
 
 Each tools/call also emits one JSON line on the ``sdmx.usage`` logger: tool,
 endpoint, dataflow, client, duration, response size and outcome. ``client`` is
 the clientInfo name; a 2025-era client on the stateless HTTP transport sends
 that only with ``initialize``, so for its tool calls the line carries the HTTP
 ``user_agent`` instead. Argument values other than ``endpoint`` and
-``dataflow_id`` are not logged.
+``dataflow_id`` are not logged. A tool run through ``more_tools`` is logged as
+``runs``, with that tool's endpoint, dataflow and outcome.
 """
 
 from __future__ import annotations
@@ -50,7 +51,16 @@ def compact_json_text(text: str) -> str:
         value = json.loads(text)
     except ValueError:
         return text
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(_without_nulls(value), separators=(",", ":"), ensure_ascii=False)
+
+
+def _without_nulls(value: Any) -> Any:
+    """Drop null object fields: absent says the same for fewer tokens. List items stay."""
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_without_nulls(v) for v in value]
+    return value
 
 
 def _client_name(ctx: ServerRequestContext[Any, Any]) -> str | None:
@@ -74,9 +84,26 @@ def _outcome(result: dict[str, Any]) -> str:
     if result.get("isError"):
         return "tool_error"
     structured = result.get("structuredContent")
+    if isinstance(structured, dict) and isinstance(structured.get("result"), dict):
+        structured = structured["result"]  # what more_tools ran
     if isinstance(structured, dict) and isinstance(structured.get("status"), str):
         return structured["status"]
     return "ok"
+
+
+# Added with the core listing, when no application read their results yet. For
+# these, structuredContent is trimmed too: some clients give the model that
+# instead of the text. For older tools, applications may expect every field.
+_TRIMMED_TOOLS = frozenset({"find_data", "describe_data", "get_observations"})
+
+
+def _without_empty(structured: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: v
+        for k, v in _without_nulls(structured).items()
+        # 0 is an answer. A search without matches keeps its (required) empty list.
+        if k == "dataflows" or not (v is False or v == "" or v == [] or v == {})
+    }
 
 
 class ToolCallMiddleware(ServerMiddleware[Any]):
@@ -88,10 +115,12 @@ class ToolCallMiddleware(ServerMiddleware[Any]):
 
         params = ctx.params or {}
         arguments = params.get("arguments") or {}
+        inner = arguments.get("arguments") if params.get("name") == "more_tools" else None
+        named = inner if isinstance(inner, dict) else arguments
         record: dict[str, Any] = {
             "tool": params.get("name"),
-            "endpoint": arguments.get("endpoint"),
-            "dataflow_id": arguments.get("dataflow_id"),
+            "endpoint": named.get("endpoint"),
+            "dataflow_id": named.get("dataflow_id"),
             "client": _client_name(ctx),
         }
         if record["client"] is None:
@@ -107,6 +136,15 @@ class ToolCallMiddleware(ServerMiddleware[Any]):
         # The runner hands middleware the wire-shaped dict; a model is normalised to it.
         if isinstance(result, CallToolResult):
             result = result.model_dump(by_alias=True, mode="json", exclude_none=True)
+        structured = result.get("structuredContent") if isinstance(result, dict) else None
+        if record["tool"] in _TRIMMED_TOOLS and isinstance(structured, dict):
+            structured = _without_empty(structured)
+            text = json.dumps(structured, separators=(",", ":"), ensure_ascii=False)
+            result = {
+                **result,
+                "structuredContent": structured,
+                "content": [{"type": "text", "text": text}],
+            }
         if isinstance(result, dict) and isinstance(result.get("content"), list):
             content = [
                 {**block, "text": compact_json_text(block["text"])}
@@ -119,6 +157,9 @@ class ToolCallMiddleware(ServerMiddleware[Any]):
                 len(block["text"].encode()) for block in content if isinstance(block, dict) and block.get("type") == "text"
             )
             record["outcome"] = _outcome(result)
+            # Only a tool that exists gives a result, so no free text is logged.
+            if inner is not None and isinstance(structured, dict) and "result" in structured:
+                record["runs"] = arguments.get("name")
 
         record["ms"] = round((time.perf_counter() - start) * 1000)
         record.setdefault("outcome", type(result).__name__)

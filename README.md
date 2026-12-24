@@ -112,10 +112,13 @@ sdmx-mcp-gateway/
 | `check_time_availability` | Check whether a period is likely to have data | `TimeAvailabilityResult` |
 | `find_code_usage_across_dataflows` | Find every dataflow with data for a code | `CrossDataflowCodeUsageResult` |
 | `compare_dataflow_dimensions` | Compare dimensions across two dataflows | `DataflowDimensionComparisonResult` |
+| `get_observations`       | Get the figures for an answer, with period, unit, warnings and a finished citation that links the query | `ObservationsResult`    |
 | `probe_data_url`         | Test whether an exact data query returns data; with `dataflow_id` + `filters` it builds the URL itself and returns it as `data_url` | `ProbeResult`           |
 | `suggest_nonempty_queries` | Suggest nearby non-empty queries        | `SuggestionResult`          |
 
-The shortest path for an LLM client is `list_dataflows` → `get_dataflow_structure(include_availability=True)` → `probe_data_url(dataflow_id, filters)` (use the returned `data_url`) → `suggest_nonempty_queries` if empty. That is three model round trips instead of the five needed when codes, availability, URL building and probing are separate steps, and round trips, not payloads, dominate an agent's time and tokens.
+The shortest path for an LLM client is `list_dataflows` → `get_dataflow_structure(include_availability=True)` → `get_observations(dataflow_id, filters)` for figures to report, or `probe_data_url(dataflow_id, filters)` for a checked `data_url` → `suggest_nonempty_queries` if empty.
+
+Chat clients should connect to `/mcp?tools=core`. It lists four tools: `find_data` (search, with the codes and period of the best matches), `describe_data` (more on one dataset), `get_observations` (figures with their source) and `more_tools`, which reaches the others. A typical question takes three model calls. Over STDIO, set `SDMX_TOOL_PROFILE=core`. An application can also name the tools it wants listed: `/mcp?tools=find_data,describe_data,probe_data_url`. Round trips, more than payloads, dominate an agent's time and tokens.
 
 Every dataflow returned by `list_dataflows` and `get_dataflow_structure` carries a `structure_url`: the provider's full-structure query (`references=all`) for that dataflow, dataflow plus DSD plus every codelist in one request. Progressive discovery keeps that payload out of the model's context; the URL lets a downstream parser fetch it once when it needs the whole thing, for example [SDMXerWizard](https://github.com/Baffelan/SDMXerWizard.jl)'s `load_schema(url=...)`.
 
@@ -700,7 +703,7 @@ Instead of one tool call per discovery step, a client can send one short Python 
 
 ```bash
 uv sync --extra codemode
-SDMX_CODE_MODE=1 uv run python main_server.py      # adds run_sdmx_script next to the 20 tools
+SDMX_CODE_MODE=1 uv run python main_server.py      # adds run_sdmx_script next to the 21 tools
 SDMX_CODE_MODE=only uv run python main_server.py   # lists only run_sdmx_script (~13K chars of tool definitions instead of ~112K)
 ```
 

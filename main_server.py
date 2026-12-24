@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import logging
 import os
 import sys
@@ -34,9 +35,9 @@ from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
 # Import lifespan and context
-from app_context import AppContext, app_lifespan
+from app_context import AppContext, GatewayState, app_lifespan
 from code_mode import bind_tool, code_mode_enabled, code_mode_only, render_api
-from tool_call_middleware import ToolCallMiddleware, configure_usage_log
+from config import SDMX_ENDPOINTS
 
 # Import structured output models
 from models.schemas import (
@@ -54,6 +55,7 @@ from models.schemas import (
     DataflowStructureResult,
     DataflowSummary,
     DataUrlResult,
+    DescribeDataResult,
     DimensionCodesResult,
     DimensionComparison,
     DimensionInfo,
@@ -61,11 +63,13 @@ from models.schemas import (
     EndpointInfo,
     EndpointListResult,
     FilterInfo,
+    FindDataResult,
     KeyBuildResult,
     MetadataAttribute,
     MetadataAttributeValuesResult,
     MetadataCoverage,
     MetadataValue,
+    ObservationsResult,
     PaginationInfo,
     ProbeResult,
     QuerySuggestion,
@@ -98,8 +102,9 @@ from resources.sdmx_resources import (
     get_sdmx_query_syntax_guide,
     list_known_agencies,
 )
-from app_context import GatewayState
 from sdmx_progressive_client import SDMXProgressiveClient
+from tool_call_middleware import ToolCallMiddleware, configure_usage_log
+from tool_list_middleware import CORE_ONLY, CORE_TOOLS, ToolListMiddleware
 
 # Logger - configured lazily in main() to avoid early writes
 logger = logging.getLogger(__name__)
@@ -134,25 +139,39 @@ _VERSION = tomllib.loads(Path(__file__).with_name("pyproject.toml").read_text())
     "version"
 ]
 
+_DEFAULT_PROVIDER = os.environ.get("SDMX_ENDPOINT", "SPC")
+
+# Naming the default provider and the other keys here saves the
+# get_current_endpoint and list_available_endpoints calls models open with.
+_INSTRUCTIONS = (
+    "Finds official statistics from SDMx providers. Default provider: " + _DEFAULT_PROVIDER + " ("
+    + SDMX_ENDPOINTS.get(_DEFAULT_PROVIDER, {}).get("name", _DEFAULT_PROVIDER)
+    + "). Start there, and use another only when the user names it or the default lacks the data: "
+    "pass endpoint='<KEY>' on each call (" + ", ".join(SDMX_ENDPOINTS) + "). "
+    "Workflow: list_dataflows -> get_dataflow_structure(include_availability=True) for dimensions "
+    "and the codes with data -> get_observations for figures to report, or probe_data_url for a "
+    "checked data URL (charts, downloads). If a query is empty: suggest_nonempty_queries. "
+    "Whenever you report a figure, give its period and unit and include the `citation` that came "
+    "with it, link included."
+)
+
+# For clients that asked for the short tool list.
+_CORE_INSTRUCTIONS = (
+    "Official statistics from SDMx providers. Default provider: " + _DEFAULT_PROVIDER + " ("
+    + SDMX_ENDPOINTS.get(_DEFAULT_PROVIDER, {}).get("name", _DEFAULT_PROVIDER)
+    + "). Start there, and use another only when the user names it or the default lacks the data: "
+    "endpoint='<KEY>' (" + ", ".join(SDMX_ENDPOINTS) + "). "
+    "find_data, then get_observations is usually enough. Whenever you report a figure, give its "
+    "period and unit and include the `citation` that came with it, link included."
+)
+
 mcp = MCPServer(
     "sdmx-gateway",
     title="SDMX Data Gateway",
     version=_VERSION,
-    instructions=(
-        "Progressive discovery of SDMX statistical data. Shortest workflow: "
-        "list_dataflows (find a dataflow) -> get_dataflow_structure with "
-        "include_availability=True (dimensions plus the codes and time range "
-        "that actually have data, in one call) -> probe_data_url with "
-        "dataflow_id + filters (confirms the query returns data and returns "
-        "the exact data_url to use, so build_data_url is only needed for other "
-        "formats or raw keys) -> suggest_nonempty_queries when the probe is "
-        "empty. get_dimension_codes gives code names when ids are not enough. "
-        "Every endpoint-scoped tool accepts endpoint='<KEY>' (see "
-        "list_available_endpoints) to target a provider for that call only; "
-        "omitted, the server default provider is used."
-    ),
+    instructions=_INSTRUCTIONS,
     lifespan=app_lifespan,
-    middleware=[ToolCallMiddleware()],
+    middleware=[ToolCallMiddleware(), ToolListMiddleware(_CORE_INSTRUCTIONS)],
 )
 
 # Every tool is a read-only query against external statistics providers.
@@ -481,31 +500,17 @@ async def list_dataflows(
     ctx: Context[Any, Any] | None = None,
 ) -> DataflowListResult:
     """
-    List available SDMX dataflows, optionally filtered by keywords.
-
-    This is typically the first step in SDMX data discovery. Returns a list of
-    statistical domains (dataflows) available from the specified agency.
-
-    If you already know a country code or indicator code, consider using
-    find_code_usage_across_dataflows() instead — it directly discovers all
-    dataflows with data for that code, across all topics.
+    Find dataflows (datasets) by keyword. The usual first step.
 
     Args:
-        keywords: Optional keyword string or list of keywords to filter dataflows
-        agency_id: The agency to query (uses the endpoint's agency if not specified)
-        limit: Number of results to return (default: 10)
-        offset: Number of results to skip for pagination (default: 0)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
-        fresh: Bypass the module-level dataflow listing cache and force a
-            live re-fetch from the provider. The fetch still refreshes the
-            cache for other callers. Defaults to False; use True only when
-            the point of the call is to prove the provider is reachable
-            right now (a cached answer would say nothing about that).
+        keywords: Words to match in id, name or description; several widen the search
+        agency_id: Only when the agency differs from the provider's own
+        limit, offset: Paging
+        endpoint: Provider key for this call, e.g. "ECB"; default: the server's
+        fresh: Skip the cache, to prove the provider is reachable now
 
     Returns:
-        Structured result with dataflows, pagination info, and navigation hints
+        Matching dataflows with id, owning agency and name
     """
     from config import get_dataflow_agency
     from tools.sdmx_tools import list_dataflows as list_dataflows_impl
@@ -605,31 +610,24 @@ async def get_dataflow_structure(
     ctx: Context[Any, Any] | None = None,
 ) -> DataflowStructureResult:
     """
-    Get detailed structure information for a specific dataflow.
-
-    Returns dimensions, attributes, measures, and codelist references.
-    Use this after list_dataflows() to understand data organization.
+    Get a dataflow's dimensions in key order, its attributes and its measure.
 
     Args:
-        dataflow_id: The dataflow identifier
-        agency_id: The agency (uses the endpoint's agency if not specified)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
-        include_availability: Also return get_data_availability's answer for the
-            whole dataflow (the codes that actually have data in each dimension,
-            and the time range) in the `availability` field, saving a separate
-            call before building filters.
+        dataflow_id: The dataflow
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
+        include_availability: Also return the codes that have data in each
+            dimension and the time range. Recommended: it saves a later call.
 
     Returns:
-        Structured result with dataflow metadata and structure definition
+        Structure, plus `availability` when asked for
     """
     from tools.sdmx_tools import get_dataflow_structure as get_structure_impl
 
     client, ep_key = await _resolve_client(ctx, endpoint)
     agency_id = agency_id or client.agency_id
 
-    availability = None
+    availability: DataAvailabilityResult | None = None
     if include_availability:
         # Independent upstream requests: fetch them together, so the call costs
         # the slower of the two rather than their sum.
@@ -701,12 +699,19 @@ async def get_dataflow_structure(
         measure=struct_data.get("measure"),
     )
 
+    next_steps = result.get("next_steps", [])
+    if availability is not None and availability.has_constraint:
+        # These lines and hints repeat what the attached availability answers.
+        availability.interpretation = []
+        availability.recommendation = None
+        next_steps = [step for step in next_steps if "get_data_availability" not in step]
+
     _register_dataflow_if_possible(ctx, ep_key, dataflow_id)
     return DataflowStructureResult(
         discovery_level=result.get("discovery_level", "structure"),
         dataflow=dataflow,
         structure=structure,
-        next_steps=result.get("next_steps", []),
+        next_steps=next_steps,
         availability=availability,
     )
 
@@ -721,22 +726,18 @@ async def get_codelist(
     ctx: Context[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """
-    Get codes and values for a specific codelist.
+    Get the codes of a codelist by its id.
 
-    Codelists define the allowed values for dimensions (e.g., country codes, commodity codes).
-    Use this to find the exact codes needed for your data query.
+    To find codes for a query, prefer get_dimension_codes.
 
     Args:
-        codelist_id: The codelist identifier
-        agency_id: The agency (uses the endpoint's agency if not specified)
-        version: Version (default: "latest")
-        search_term: Optional search term to filter codes
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        codelist_id: The codelist
+        agency_id, version: Its owner and version
+        search_term: Keep only codes whose id or name contains this
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Dictionary with codelist information and codes
+        Codes with id and name
     """
     client, ep_key = await _resolve_client(ctx, endpoint)
     agency_id = agency_id or client.agency_id
@@ -755,23 +756,19 @@ async def get_dimension_codes(
     ctx: Context[Any, Any] | None = None,
 ) -> DimensionCodesResult:
     """
-    Get codes for a specific dimension of a dataflow.
+    Get the codes and names allowed in one dimension of a dataflow.
 
-    This allows drilling down into specific dimensions without loading all codelists at once.
-    Useful for finding valid values for a particular dimension in your data query.
+    Use it when code ids alone are not clear.
 
     Args:
-        dataflow_id: The dataflow identifier
-        dimension_id: The dimension identifier
-        limit: Maximum codes to return (default: 50)
-        offset: Number of codes to skip for pagination (default: 0)
-        agency_id: The agency (uses the endpoint's agency if not specified)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        dataflow_id: The dataflow
+        dimension_id: The dimension
+        limit, offset: Paging
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Structured result with codes for the dimension
+        Codes with id and name, and the total count
     """
     from tools.sdmx_tools import get_dimension_codes as get_codes_impl
 
@@ -862,7 +859,9 @@ class CrossDataflowUsageInfo(BaseModel):
         default=None, description="Dataflow version from ConstraintAttachment"
     )
     dataflow_name: str | None = Field(default=None, description="Dataflow name (if available)")
-    dimension_id: str = Field(description="Dimension where code is used")
+    dimension_id: str | None = Field(
+        default=None, description="Dimension where code is used, when no dimension filter was given"
+    )
     is_used: bool = Field(description="Whether code has actual data in this dataflow")
 
 
@@ -895,38 +894,17 @@ async def get_code_usage(
     ctx: Context[Any, Any] | None = None,
 ) -> CodeUsageResult:
     """
-    Efficiently check if specific codes are actually used in a dataflow's data.
-
-    This uses the Actual ContentConstraint (if available) to determine which
-    codes have real data, WITHOUT iterating through data queries. This is
-    much faster than trial-and-error data requests.
-
-    Use cases:
-    - "Is country code 'FJ' actually used in DF_SDG?"
-    - "Which indicator codes have data?" (leave codes empty)
-    - "Are these 5 codes I want to use valid AND have data?"
+    Check which codes actually have data in one dataflow, without querying data.
 
     Args:
-        dataflow_id: The dataflow to check
-        codes: Optional list of specific codes to check. If empty, returns all used codes.
-        dimension_id: Optional dimension to check. If empty, checks all dimensions.
-        agency_id: The agency (uses the endpoint's agency if not specified)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        dataflow_id: The dataflow
+        codes: Codes to check; omit to list every code with data
+        dimension_id: Limit the check to one dimension
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        CodeUsageResult with:
-            - codes_checked: List of codes with their usage status
-            - all_used_codes: All codes that have data (by dimension)
-            - summary: Counts of used/unused codes
-
-    Examples:
-        >>> get_code_usage("DF_SDG", codes=["FJ", "WS", "XX"], dimension_id="GEO_PICT")
-        # Checks if Fiji, Samoa, and "XX" have SDG data
-
-        >>> get_code_usage("DF_SDG", dimension_id="INDICATOR")
-        # Returns all indicator codes that actually have data
+        Usage of each code, or all used codes by dimension
     """
     client, ep_key = await _resolve_client(ctx, endpoint)
     agency = agency_id or client.agency_id
@@ -1088,32 +1066,17 @@ async def check_time_availability(
     ctx: Context[Any, Any] | None = None,
 ) -> TimeAvailabilityResult:
     """
-    Check whether a specific time period is likely to have data in a dataflow.
-
-    Uses the Actual ContentConstraint (FREQ values + TimeRange) to quickly
-    rule out periods that definitely have no data, without querying the data
-    itself. The constraint only tells us what CAN'T exist — a "plausible"
-    result means "worth querying", not "guaranteed to have data".
-
-    Use after identifying a dataflow and before building a data URL.
-    For confirmed availability, query the data directly via build_data_url().
-
-    Three-valued result:
-    - "no": constraint rules this out — don't bother querying
-    - "plausible": period within range and frequency matches — worth trying
-    - "plausible_different_frequency": data exists in this time window but
-      at different granularity (e.g. querying monthly but only annual exists)
+    Check whether a dataflow can have data for a period.
 
     Args:
-        dataflow_id: The dataflow to check
-        query_period: The period to check (e.g. "2010", "2010-Q1", "2010-01", "2010-W05")
-        agency_id: The agency (uses the endpoint's agency if not specified)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        dataflow_id: The dataflow
+        query_period: e.g. "2010", "2010-Q1", "2010-01"
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        TimeAvailabilityResult with availability classification and reasoning
+        "no" (ruled out), "plausible" (worth querying, not guaranteed) or
+        "plausible_different_frequency", with the reason
     """
     from datetime import date as date_type
 
@@ -1308,49 +1271,17 @@ async def find_code_usage_across_dataflows(
     ctx: Context[Any, Any] | None = None,
 ) -> CrossDataflowCodeUsageResult:
     """
-    Discover all dataflows that have data for a given code.
-
-    Use this as your starting point when exploring what data exists for a
-    country, indicator, or any other code. For example, to find everything
-    available for Fiji: find_code_usage_across_dataflows("FJ", dimension_id="GEO_PICT").
-    Searches all constraints in a single API call.
-
-    **When to use this tool:**
-    - "What datasets have data for Vanuatu?" -> code="VU", dimension_id="GEO_PICT"
-    - "Which dataflows cover GDP indicators?" -> code="GDP", dimension_id="INDICATOR"
-    - "What data exists for this country across all topics?" -> start here, then use
-      compare_dataflow_dimensions() to check how the discovered dataflows relate.
-
-    **Workflow A -- search by dimension (direct):**
-        find_code_usage_across_dataflows("FJ", dimension_id="GEO_PICT")
-        Returns only matches where "FJ" appears in the GEO_PICT dimension.
-
-    **Workflow B -- search by codelist (two steps):**
-        If you know a code belongs to a codelist (e.g., CL_COM_GEO_PICT) but
-        not which dimensions use it:
-        1. Call this tool WITHOUT dimension_id to get all dataflows/dimensions
-           where the code appears.
-        2. For each matched dataflow, call get_dataflow_structure() to inspect
-           the DSD and verify which codelist each matched dimension uses.
-
-    **Provider support:** Bulk search requires endpoint support. Currently
-    supported by SPC (Actual), ECB (Allowed), and UNICEF (Actual). Other
-    endpoints will return a message explaining the limitation.
+    Find every dataflow that has data for a code, e.g. all datasets on a country.
 
     Args:
-        code: The specific code to check (e.g., "FJ")
-        dimension_id: Optional dimension to restrict search (e.g., "GEO_PICT").
-            If provided, only matches in this dimension are returned.
-            If omitted, all dimensions are searched.
-        agency_id: The agency (uses the endpoint's agency if not specified)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        code: The code, e.g. "FJ"
+        dimension_id: Where to look, e.g. "GEO_PICT"; omit for all dimensions
+        agency_id: Only when the agency differs from the provider's own
+        endpoint: Provider key for this call; default: the server's. Supported
+            by SPC, UNICEF and ECB (ECB lists permitted codes, not actual data)
 
     Returns:
-        CrossDataflowCodeUsageResult with:
-            - dataflows_with_data: Dataflows where code is actually used
-            - summary: Counts of usage
+        Ids of the dataflows with data; this can be a long list
     """
     import xml.etree.ElementTree as ET
 
@@ -1495,14 +1426,19 @@ async def find_code_usage_across_dataflows(
                 if found_in_dim:
                     if not dataflow_name:
                         name_elem = constraint.find("./com:Name", ns)
-                        if name_elem is not None and name_elem.text:
+                        # .Stat names constraints "Availability (A) for DF_X": the id again.
+                        if (
+                            name_elem is not None
+                            and name_elem.text
+                            and dataflow_id_val not in name_elem.text
+                        ):
                             dataflow_name = name_elem.text
                     dataflows_with_data.append(
                         CrossDataflowUsageInfo(
                             dataflow_id=dataflow_id_val,
                             dataflow_version=dataflow_version,
                             dataflow_name=dataflow_name,
-                            dimension_id=found_in_dim,
+                            dimension_id=None if dimension_id else found_in_dim,
                             is_used=True,
                         )
                     )
@@ -1547,15 +1483,6 @@ async def find_code_usage_across_dataflows(
             interpretation.append(
                 "**Code HAS DATA in " + str(len(dataflows_with_data)) + " dataflow(s):**"
             )
-            for df in dataflows_with_data[:15]:
-                version_str = " v" + df.dataflow_version if df.dataflow_version else ""
-                interpretation.append(
-                    "  - " + df.dataflow_id + version_str + " (dim: " + df.dimension_id + ")"
-                )
-            if len(dataflows_with_data) > 15:
-                interpretation.append(
-                    "  ... and " + str(len(dataflows_with_data) - 15) + " more"
-                )
             if not dimension_id:
                 interpretation.extend([
                     "",
@@ -1821,32 +1748,14 @@ async def compare_dataflow_dimensions(
     ctx: Context[Any, Any] | None = None,
 ) -> DataflowDimensionComparisonResult:
     """
-    Compare dimension structures across two dataflows to understand how they relate.
-
-    Use this whenever you want to combine or contrast data from two dataflows.
-    Returns which dimensions are shared, whether their codes overlap, time period
-    coverage, and recommended join columns. Works across providers too — e.g.
-    compare SPC population data with UNICEF child health indicators.
-
-    **When to use this tool:**
-    - After discovering dataflows with find_code_usage_across_dataflows(), compare
-      them to understand how they can be joined.
-    - When a user asks about combining datasets from different topics or providers.
-    - To check geographic, temporal, and dimensional overlap before writing queries.
-
-    Supports cross-provider comparison (e.g., SPC vs IMF) by specifying endpoint_a/b.
-    When endpoints are omitted, uses the server default endpoint.
+    Compare two dataflows, from one provider or two, before combining their data.
 
     Args:
-        dataflow_id_a: First dataflow identifier
-        dataflow_id_b: Second dataflow identifier
-        endpoint_a: Optional endpoint key for dataflow A (e.g., "SPC", "IMF", "ECB")
-        endpoint_b: Optional endpoint key for dataflow B
-        ctx: MCP context
+        dataflow_id_a, dataflow_id_b: The dataflows
+        endpoint_a, endpoint_b: Their provider keys; default: the server's
 
     Returns:
-        DataflowDimensionComparisonResult with dimension comparison, overlap stats,
-        and join column recommendations
+        Shared dimensions, code and time overlap, and suggested join columns
     """
     # Default endpoint for error-branch display when endpoint_a/b aren't provided
     app_ctx = get_app_context(ctx)
@@ -2253,21 +2162,19 @@ async def get_data_availability(
     ctx: Context[Any, Any] | None = None,
 ) -> DataAvailabilityResult:
     """
-    Get actual data availability for a dataflow or specific dimension combinations.
+    Get the codes and time range that have data, for a dataflow or a selection.
 
-    This tool is critical for avoiding empty query results. Use it to check
-    if data exists before building the final data URL.
+    For a whole dataflow, get_dataflow_structure(include_availability=True)
+    gives the same with the structure.
 
     Args:
-        dataflow_id: The dataflow to check
-        filters: Optional dict of dimension=value pairs to check
-        agency_id: The agency ID
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        dataflow_id: The dataflow
+        filters: Dimension id -> code, to narrow the selection
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Information about what data exists, including time ranges and suggestions
+        Codes with data by dimension, time range and observation count
     """
     from tools.sdmx_tools import get_data_availability as get_availability_impl
 
@@ -2326,24 +2233,20 @@ async def validate_query(
     ctx: Context[Any, Any] | None = None,
 ) -> ValidationResult:
     """
-    Validate SDMX query parameters before building the final URL.
+    Check a query's syntax and codes without running it.
 
-    Checks syntax according to SDMX 2.1 REST API specification.
-    Validates that dimension codes actually exist in the dataflow.
+    probe_data_url also tells whether the query returns data.
 
     Args:
-        dataflow_id: The dataflow to validate against
-        key: The data key (dimensions separated by dots)
-        filters: Dictionary of dimension_id -> code (alternative to key)
-        start_period: Start of time range
-        end_period: End of time range
-        agency_id: The agency
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        dataflow_id: The dataflow
+        key: Dimension codes separated by dots, or use filters
+        filters: Dimension id -> code
+        start_period, end_period: Time range
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Validation results including any errors, warnings, and validated parameters
+        Errors, warnings and the validated parameters
     """
     from tools.sdmx_tools import validate_query as validate_impl
 
@@ -2392,24 +2295,18 @@ async def build_key(
     ctx: Context[Any, Any] | None = None,
 ) -> KeyBuildResult:
     """
-    Build a properly formatted SDMX key from dimension values.
+    Build the dot-separated SDMx key for a set of filters.
 
-    This helper tool constructs the key string with dimensions in the correct order
-    according to the dataflow structure. Unspecified dimensions are left empty
-    (meaning "all values").
-
-    Use this before build_data_url() to ensure your key has the correct format.
+    build_data_url and probe_data_url do this themselves.
 
     Args:
-        dataflow_id: The dataflow identifier
-        filters: Optional dict mapping dimension IDs to values
-        agency_id: The agency (uses the endpoint's agency if not specified)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        dataflow_id: The dataflow
+        filters: Dimension id -> code; dimensions left out mean all values
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Structured result with the constructed key and usage information
+        The key
     """
     from tools.sdmx_tools import build_sdmx_key
 
@@ -2459,27 +2356,21 @@ async def build_data_url(
     ctx: Context[Any, Any] | None = None,
 ) -> DataUrlResult:
     """
-    Generate final SDMX REST API URLs for data retrieval.
+    Build the URL that downloads a query's data, without checking for data.
 
-    Creates URLs that can be used directly to download data in various formats.
-    This is the final step in the SDMX query construction process.
+    probe_data_url returns the same URL and checks it.
 
     Args:
-        dataflow_id: The dataflow to query
-        key: The data key (use build_key() to construct), or use filters instead
-        filters: Dictionary of dimension_id -> code (alternative to key)
-        start_period: Start of time range (optional)
-        end_period: End of time range (optional)
-        format_type: Output format (csv, json, xml)
-        agency_id: The agency (optional). The URL names the agency that owns
-            the dataflow (/data/AGENCY,FLOW/...), looked up from the dataflow
-            itself, so a missing or wrong sub-agency is corrected.
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        dataflow_id: The dataflow
+        key: Dimension codes separated by dots, or use filters
+        filters: Dimension id -> code; join several codes with "+"
+        start_period, end_period: Time range
+        format_type: csv, json or xml
+        agency_id: Owning agency; corrected when missing or wrong
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Structured result with the complete data URL and usage information
+        `url`
     """
     from tools.sdmx_tools import build_data_url as build_url_impl
 
@@ -2553,37 +2444,25 @@ async def probe_data_url(
     ctx: Context[Any, Any] | None = None,
 ) -> ProbeResult:
     """
-    Probe an exact SDMX data query and return whether it contains data.
+    Check that a query returns data, and get its data URL.
 
-    This answers the question that validation and code-usage checks cannot:
-    does this exact query return observations right now?
-
-    Accepts either a complete data URL or structured parameters. With
-    dataflow_id + filters the URL is built exactly as build_data_url builds it
-    and returned as `data_url`, so one probe call replaces build_data_url
-    followed by probe_data_url.
-    Uses lightweight probing (firstNObservations=1) to minimise payload.
+    Use it to locate data or to prepare a chart or download. It shows the shape
+    of the data and one sample per series, usually an old one: for figures to
+    report, use get_observations.
 
     Args:
-        data_url: Complete SDMX data URL to probe
-        dataflow_id: Dataflow ID (alternative to data_url)
-        filters: Dimension filters (alternative to data_url)
-        start_period: Start time period
-        end_period: End time period
-        agency_id: Owning agency when different from the endpoint default.
-            Required for OECD sub-agency flows (e.g. pass "OECD.STI.STP"
-            alongside dataflow_id="DSD_RDS_GERD@DF_GERD_SOF"). Only consulted
-            when data_url is not provided; ignored when data_url is.
-        sample_observations_limit: Max sample observations to return
-        max_distinct_values_per_dimension: Max distinct values per dimension summary
-        timeout_ms: Probe timeout in milliseconds
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        dataflow_id: The dataflow, with filters; or give data_url instead
+        filters: Dimension id -> code; join several codes with "+"; dimensions
+            left out mean all values
+        start_period, end_period: Time range
+        agency_id: Owning agency as given by list_dataflows
+        data_url: A complete SDMx data URL to check
+        sample_observations_limit, max_distinct_values_per_dimension: Sample size
+        timeout_ms: Time limit
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Probe result with status, observation count, shape, sample data, and
-        the exact data_url probed
+        status (nonempty, empty or error), counts, dimensions, units and `data_url`
     """
     from tools.probing_tools import probe_data_url as probe_impl
 
@@ -2691,6 +2570,61 @@ async def probe_data_url(
 
 
 @mcp.tool(annotations=_READ_ONLY_QUERY)
+async def get_observations(
+    dataflow_id: str,
+    filters: dict[str, str],
+    last_n: int | None = None,
+    start_period: str | None = None,
+    end_period: str | None = None,
+    agency_id: str | None = None,
+    max_observations: int = 100,
+    endpoint: str | None = None,
+    ctx: Context[Any, Any] | None = None,
+) -> ObservationsResult:
+    """
+    Get figures with their period, unit and source. Use it for any value you report.
+
+    One call covers several countries or indicators. In your answer, state each
+    value's period and unit, and include `citation` with its link.
+
+    Args:
+        dataflow_id: The dataflow
+        filters: Dimension id -> code or exact code name; join several with "+".
+            Set every dimension you can: one left out returns all its values
+        last_n: Latest N observations of each series (default 1 when no period
+            is given)
+        start_period, end_period: Time range, e.g. "2020", "2025-01"
+        agency_id: Owning agency as given by list_dataflows
+        max_observations: Row limit, at most 500
+        endpoint: Provider key for this call; default: the server's
+
+    Returns:
+        `rows` under `columns`, `shared` values true of every row, `citation`,
+        and `notes` with warnings to respect
+    """
+    from tools.observations import get_observations as observations_impl
+
+    client, ep_key = await _resolve_client(ctx, endpoint)
+    result = await observations_impl(
+        client,
+        dataflow_id,
+        filters,
+        last_n=last_n,
+        start_period=start_period,
+        end_period=end_period,
+        agency_id=agency_id,
+        max_observations=max_observations,
+    )
+    if result["status"] == "nonempty":
+        _register_dataflow_if_possible(ctx, ep_key, dataflow_id)
+    else:
+        hint = _maybe_mismatch_hint(ctx, ep_key, dataflow_id, " ".join(result["notes"]))
+        if hint:
+            result["notes"].append(hint)
+    return ObservationsResult(**result)
+
+
+@mcp.tool(annotations=_READ_ONLY_QUERY)
 async def suggest_nonempty_queries(
     data_url: str,
     relax_dimensions: list[str] | None = None,
@@ -2702,25 +2636,18 @@ async def suggest_nonempty_queries(
     ctx: Context[Any, Any] | None = None,
 ) -> SuggestionResult:
     """
-    Suggest nearby non-empty SDMX queries when the original returns no data.
-
-    Given an exact query that may be empty, explores bounded relaxations —
-    removing one filter at a time — and returns validated alternatives ranked
-    by minimal deviation from the original.
+    Find nearby queries that do return data, when a probe came back empty.
 
     Args:
-        data_url: The exact SDMX data URL to recover from
-        relax_dimensions: Only relax these dimensions (None = try all)
-        max_suggestions: Maximum number of suggestions to return
-        max_probes: Maximum HTTP probes to make (budget)
-        strategy: Recovery strategy (currently only least_change)
-        intent_hint: One of generic, kpi, timeseries, ranking, map
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        data_url: The empty query
+        relax_dimensions: Only relax these dimensions
+        max_suggestions, max_probes: Limits
+        strategy: least_change
+        intent_hint: generic, kpi, timeseries, ranking or map
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Suggestion result with ranked non-empty alternatives
+        Ranked `suggestions`, each with a `suggested_data_url`
     """
     from tools.probing_tools import suggest_nonempty_queries as suggest_impl
 
@@ -2778,28 +2705,17 @@ async def get_reference_metadata(
     ctx: Context[Any, Any] | None = None,
 ) -> ReferenceMetadataResult:
     """
-    Get reference metadata for a dataflow: source, methodology, licence, caveats.
-
-    Reference metadata is the descriptive material about a dataflow rather
-    than its structure: who compiled it, from what source, under what licence.
-    Use it to explain or cite data you have retrieved.
-
-    Coverage varies by provider and the result says which channels were
-    available, so an empty answer can be told apart from an unanswerable one.
+    Get a dataflow's reference metadata: source, methodology, licence, caveats.
 
     Args:
-        dataflow_id: The dataflow to describe
-        key: Optional dimension key to narrow the query. Strongly recommended
-            for large dataflows: SPC's DF_SDG is 5.37 MB unfiltered and 5.6 KB
-            with a partial key.
-        agency_id: The agency (uses the endpoint's agency if not specified)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
-        ctx: MCP context
+        dataflow_id: The dataflow
+        key: Dimension key to narrow the request; advisable for large dataflows
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Reference metadata attributes, their provenance, and channel status
+        Metadata attributes, and which channels the provider supports, so that
+        "no metadata" and "cannot tell" stay distinct
     """
     from tools.reference_metadata import get_reference_metadata as get_reference_metadata_impl
 
@@ -2849,28 +2765,20 @@ async def get_metadata_attribute(
     endpoint: str | None = None,
     ctx: Context[Any, Any] | None = None,
 ) -> MetadataAttributeValuesResult:
-    """Get every value of one reference metadata attribute, with the slice each applies to.
+    """
+    Get every value of one metadata attribute, with the slice each applies to.
 
-    Use after get_reference_metadata() reports drill_down=true for an
-    attribute, which means more detail remains than the summary shows. This
-    can happen because the attribute's values differ across the dataflow (for
-    example recommended-uses text that differs per country), or because a
-    single value was identical on every row this query returned but drill_down
-    stays true since other rows queried differently might differ.
+    Use it when get_reference_metadata reports drill_down=true.
 
     Args:
-        dataflow_id: The dataflow to read
-        attribute_id: An attribute id from get_reference_metadata()
-        key: Optional dimension key to narrow the query. Strongly recommended
-            for large dataflows: an unfiltered request that is too large to
-            return is reported back rather than guessed at, but supplying a
-            key (for example a single indicator or reference area) up front
-            avoids that round trip.
-        agency_id: The agency that owns the dataflow
-        endpoint: Optional endpoint key for this call only
+        dataflow_id: The dataflow
+        attribute_id: An attribute id from get_reference_metadata
+        key: Dimension key to narrow the request; advisable for large dataflows
+        agency_id: Owning agency as given by list_dataflows
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        Every value of the attribute, each with the dimension key it applies to
+        The values, each with the dimension key it applies to
     """
     from tools.reference_metadata import get_metadata_attribute_values as get_values_impl
 
@@ -3016,62 +2924,20 @@ async def get_structure_diagram(
     ctx: Context[Any, Any] | None = None,
 ) -> StructureDiagramResult:
     """
-    Generate an SDMX-aware Mermaid diagram for any structural artifact.
-
-    The visualization adapts based on the artifact type to show the most
-    relevant information following the SDMX information model:
-
-    **Dataflow**: Shows full SDMX hierarchy (entry point view)
-        - Dataflow → DSD → Components (Dimensions, Attributes, Measure)
-        - Components → Concepts (semantic meaning from ConceptSchemes)
-        - Components → Representations (Codelists or free text)
-
-    **DSD/DataStructure**: Shows component structure + relationships
-        - Parent dataflows that use this DSD
-        - Child codelists and concept schemes referenced
-
-    **Codelist**: Shows impact/usage view (building block)
-        - Parent DSDs/dimensions that reference this codelist
-        - Useful for impact analysis (what breaks if I change this?)
-
-    **ConceptScheme**: Shows usage across structures
-        - Parent DSDs/components that use these concepts
+    Draw a Mermaid diagram of a structure and what it is related to.
 
     Args:
-        structure_type: Type of structure - one of:
-            - "dataflow": Statistical data publication (shows full hierarchy)
-            - "datastructure" or "dsd": Data Structure Definition
-            - "codelist": Code list (enumeration of valid values)
-            - "conceptscheme": Concept scheme (definitions)
-            - "categoryscheme": Category scheme (classification)
-        structure_id: The structure identifier
-        agency_id: Agency ID (uses current endpoint's default if not specified)
-        version: Version string (default "latest") - query a specific version
-        direction: Relationship direction to explore (ignored for dataflow):
-            - "parents": Show structures that USE this one
-            - "children": Show structures this one REFERENCES
-            - "both": Show both directions (default)
-        show_versions: If True, display version numbers on each node
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        structure_type: dataflow, datastructure (dsd), codelist, conceptscheme
+            or categoryscheme
+        structure_id: Its id
+        agency_id, version: Its owner and version
+        direction: parents (what uses it), children (what it references) or
+            both; ignored for a dataflow
+        show_versions: Show version numbers
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        StructureDiagramResult with:
-            - mermaid_diagram: Ready-to-render Mermaid code
-            - nodes: All structures in the relationship graph
-            - edges: Relationships between structures
-            - interpretation: Human-readable explanation
-
-    Examples:
-        >>> get_structure_diagram("dataflow", "DF_SDG")
-        # Shows complete SDG dataflow structure with SDMX hierarchy
-
-        >>> get_structure_diagram("codelist", "CL_FREQ", show_versions=True)
-        # Shows what structures use CL_FREQ (impact analysis)
-
-        >>> get_structure_diagram("dsd", "DSD_POP", direction="children")
-        # Shows codelists and concept schemes used by DSD_POP
+        `mermaid_diagram`, with its nodes, edges and an explanation
     """
     client, ep_key = await _resolve_client(ctx, endpoint)
     agency = agency_id or client.agency_id
@@ -4880,60 +4746,19 @@ async def compare_structures(
     ctx: Context[Any, Any] | None = None,
 ) -> StructureComparisonResult:
     """
-    Compare two SDMX structures to identify differences.
-
-    Supports comparing different structure types with specialized logic:
-
-    **Codelists** (`structure_type="codelist"`):
-    - Compares actual codes (code IDs and names)
-    - Shows added/removed/renamed codes
-    - Perfect for: "What codes changed between CL_GEO v1.0 and v2.0?"
-
-    **Data Structure Definitions** (`structure_type="datastructure"`):
-    - Compares codelist/concept scheme references
-    - Shows version changes in referenced codelists
-    - Perfect for: "What codelists were updated in DSD v3.0?"
-
-    **Dataflows** (`structure_type="dataflow"`):
-    - Compares structural references (DSD, constraints)
-    - Perfect for: "What structures do these dataflows share?"
+    Compare two structures, or two versions of one.
 
     Args:
-        structure_type: Type of structure to compare:
-            - "codelist": Compare codes within codelists
-            - "datastructure" or "dsd": Compare DSD references
-            - "dataflow": Compare dataflow references
-            - "conceptscheme": Compare concept schemes
-        structure_id_a: First structure identifier
-        structure_id_b: Second structure identifier (defaults to same as A for version comparison)
-        version_a: Version of first structure (default "latest")
-        version_b: Version of second structure (default "latest")
-        agency_id: Agency ID (uses current endpoint's default if not specified)
-        show_diagram: Generate a Mermaid diff diagram (default True)
-        endpoint: Optional endpoint key (e.g. "FBOS", "ECB") to target a
-            specific provider for this call only. Defaults to the server's
-            current endpoint.
+        structure_type: codelist (compares codes), datastructure (dsd), dataflow
+            or conceptscheme (compare references)
+        structure_id_a, version_a: The first structure
+        structure_id_b, version_b: The second; the id defaults to the first's
+        agency_id: Owning agency
+        show_diagram: Include a Mermaid diff
+        endpoint: Provider key for this call; default: the server's
 
     Returns:
-        StructureComparisonResult with type-specific changes:
-            - code_changes: For codelist comparisons
-            - reference_changes: For DSD/dataflow comparisons
-            - summary: Counts of added/removed/modified/unchanged
-            - mermaid_diff_diagram: Visual diff diagram
-            - interpretation: Human-readable explanation
-
-    Examples:
-        # Compare two versions of a codelist - see what codes changed
-        >>> compare_structures("codelist", "CL_GEO", version_a="1.0", version_b="2.0")
-
-        # Compare two different codelists - find intersection/differences
-        >>> compare_structures("codelist", "CL_FREQ", "CL_TIME_FREQ")
-
-        # Compare DSD versions - see what codelist references changed
-        >>> compare_structures("datastructure", "DSD_SDG", version_a="2.0", version_b="3.0")
-
-        # Compare two different DSDs
-        >>> compare_structures("datastructure", "DSD_SDG", "DSD_EDUCATION")
+        What was added, removed, renamed or changed
     """
     client, ep_key = await _resolve_client(ctx, endpoint)
     agency = agency_id or client.agency_id
@@ -5241,16 +5066,10 @@ async def compare_structures(
 @mcp.tool(annotations=_READ_ONLY_QUERY)
 async def get_current_endpoint(ctx: Context[Any, Any] | None = None) -> EndpointInfo:
     """
-    Get information about the currently active SDMX data source.
-
-    Shows which statistical organization's API is being used (e.g., Pacific Data,
-    European Central Bank, UNICEF).
-
-    This is the server's default provider, used when a tool call omits
-    endpoint=.
+    Name the server's default provider, used when a call omits endpoint.
 
     Returns:
-        Current endpoint name, URL, agency ID, and description
+        Its key, name, URL and agency
     """
     app_ctx = get_app_context(ctx)
 
@@ -5285,17 +5104,10 @@ async def get_current_endpoint(ctx: Context[Any, Any] | None = None) -> Endpoint
 @mcp.tool(annotations=_READ_ONLY_QUERY)
 async def list_available_endpoints(ctx: Context[Any, Any] | None = None) -> EndpointListResult:
     """
-    List all available SDMX data sources that can be switched to.
-
-    Shows all configured statistical data providers (e.g., SPC, ECB, UNICEF)
-    and indicates which one is the server default.
-
-    You don't need to switch endpoints to compare data across providers.
-    Use compare_dataflow_dimensions(df_a, df_b, endpoint_a="SPC", endpoint_b="ECB")
-    to directly compare dataflows from different providers.
+    List the statistical providers this server can query.
 
     Returns:
-        List of available endpoints with their descriptions and status
+        Each provider's key, for the endpoint argument, with its name and URL
     """
     from config import SDMX_ENDPOINTS
 
@@ -5361,6 +5173,7 @@ CODE_MODE_TOOLS = {
         build_key,
         build_data_url,
         probe_data_url,
+        get_observations,
         suggest_nonempty_queries,
         get_reference_metadata,
         get_metadata_attribute,
@@ -5370,6 +5183,98 @@ CODE_MODE_TOOLS = {
         list_available_endpoints,
     )
 }
+
+
+@mcp.tool(annotations=_READ_ONLY_QUERY)
+async def find_data(
+    query: str | list[str],
+    limit: int | None = None,
+    endpoint: str | None = None,
+    ctx: Context[Any, Any] | None = None,
+) -> FindDataResult:
+    """
+    Search datasets by topic. Start here.
+
+    The best matches come with the codes that have data in each dimension and
+    the period covered: enough to call get_observations.
+
+    Args:
+        query: Topic, without place or date; a list to search several at once
+        limit: Matches to show; default: the good ones
+        endpoint: Provider key; default: the server's
+    """
+    from tools.find_data import find_data as find_data_impl
+
+    client, ep_key = await _resolve_client(ctx, endpoint)
+    result = await find_data_impl(client, query, limit)
+    for flow in result["dataflows"]:
+        _register_dataflow_if_possible(ctx, ep_key, flow["id"].split(",")[-1])
+    return FindDataResult(**result)
+
+
+@mcp.tool(annotations=_READ_ONLY_QUERY)
+async def describe_data(
+    dataflow_id: str,
+    dimension: str | None = None,
+    search: str | None = None,
+    endpoint: str | None = None,
+    ctx: Context[Any, Any] | None = None,
+) -> DescribeDataResult:
+    """
+    Get more on one dataset: code names, attributes, description.
+
+    Args:
+        dataflow_id: The dataflow, as find_data gives it
+        dimension: Only this dimension, with its full code list
+        search: Words to narrow that code list; several with ";": "fiji; samoa"
+        endpoint: Provider key; default: the server's
+    """
+    from tools.find_data import describe_data as describe_data_impl
+
+    client, ep_key = await _resolve_client(ctx, endpoint)
+    result = await describe_data_impl(client, dataflow_id, dimension, search)
+    if str(result.get("next")).startswith("Error"):
+        hint = _maybe_mismatch_hint(ctx, ep_key, dataflow_id, result["next"])
+        if hint:
+            result["next"] += " " + hint
+    return DescribeDataResult(**result)
+
+
+@mcp.tool(annotations=_READ_ONLY_QUERY)
+async def more_tools(
+    name: str | None = None,
+    arguments: dict[str, Any] | None = None,
+    ctx: Context[Any, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Reach the other tools: checked data URLs for charts and downloads, nearby
+    queries with data, methodology and source metadata, code usage across
+    datasets, structure diagrams and comparisons, codelists.
+
+    Args:
+        name: Omit to list the tools; give one to see its arguments
+        arguments: Give these too to run the tool
+
+    Returns:
+        The list, the tool's description, or its result
+    """
+    hidden = {n: fn for n, fn in CODE_MODE_TOOLS.items() if n not in CORE_TOOLS}
+    if name is None:
+        return {
+            "tools": {n: (inspect.getdoc(fn) or "").split("\n")[0] for n, fn in hidden.items()}
+        }
+    if name not in CODE_MODE_TOOLS:
+        return {"error": "Error: no tool named " + name + ".", "tools": sorted(hidden)}
+    tool = next(t for t in await mcp.list_tools() if t.name == name)
+    described = {"name": name, "description": tool.description, "arguments": tool.input_schema}
+    if arguments is None:
+        return described
+    try:
+        # bind_tool returns the tool's result as plain JSON-ready data.
+        return {"result": await bind_tool(CODE_MODE_TOOLS[name], ctx)(**arguments)}
+    except (TypeError, ValueError) as exc:
+        return {"error": "Error: " + str(exc), **described}
+
 
 if code_mode_enabled():
 
@@ -5405,7 +5310,7 @@ if code_mode_enabled():
     if code_mode_only():
         # The query tools stay callable inside the sandbox as sdmx.<name>; only
         # their separate listings go, which is where most tools/list tokens are.
-        for _name in CODE_MODE_TOOLS:
+        for _name in (*CODE_MODE_TOOLS, *CORE_ONLY):
             mcp.remove_tool(_name)
 
 

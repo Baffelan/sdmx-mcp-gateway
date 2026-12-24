@@ -3,10 +3,11 @@
 Clients re-send the whole tool list to the model on every step, so its size is
 the largest part of the bill (ABS cost test, December 2026: 56-67% of input).
 
-Two listings exist. ``full`` lists every tool and is the default, because
+Three listings exist. ``full`` lists every tool and is the default, because
 applications such as SDMx Surfer call tools by name from code. ``core`` lists
 four entry points: a search, a longer description, the figures, and
-``more_tools``, which describes and runs the rest. An HTTP client picks one with
+``more_tools``, which describes and runs the rest. ``surfer`` lists what SDMx Surfer
+uses: its code finds a tool in the listing before calling it. An HTTP client picks one with
 ``/mcp?tools=core``, or names the tools it wants: ``/mcp?tools=find_data,probe_data_url``.
 The SDMX_TOOL_PROFILE environment variable sets the default. Only the listing
 differs: every tool stays callable under both, and nothing is kept per session.
@@ -20,6 +21,14 @@ from typing import Any
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 
 CORE_TOOLS = ("find_data", "describe_data", "get_observations", "more_tools")
+# The gateway contract of sdmx-surfer-core (packages/core/src/mcp/gateway-contract.ts):
+# the tools its agent is offered and those its own pages call. Keep them the same.
+SURFER_TOOLS = (
+    "list_dataflows", "get_dataflow_structure", "get_dimension_codes", "get_data_availability",
+    "check_time_availability", "build_data_url", "probe_data_url", "suggest_nonempty_queries",
+    "find_code_usage_across_dataflows", "get_structure_diagram", "get_reference_metadata",
+    "get_metadata_attribute", "list_available_endpoints",
+)  # fmt: skip
 # Listed only in the core listing: the full one has separate tools for the same.
 CORE_ONLY = ("find_data", "describe_data", "more_tools")
 # Arguments the core listing leaves out. They keep working when given.
@@ -30,7 +39,7 @@ CORE_HIDDEN_ARGUMENTS = {
 
 
 def tool_profile(ctx: ServerRequestContext[Any, Any]) -> str:
-    """The listing a request asked for: "core", "full" or comma-separated tool names."""
+    """The listing a request asked for: "core", "surfer", "full" or comma-separated tool names."""
     query = getattr(getattr(ctx, "request", None), "query_params", None)
     asked = query.get("tools") if query is not None else None
     return (asked or os.environ.get("SDMX_TOOL_PROFILE") or "full").strip().lower()
@@ -40,6 +49,8 @@ def listed_names(profile: str, available: set[str]) -> set[str]:
     """The tools a listing shows. A profile naming no known tool gets the full one."""
     if profile == "core":
         return available & {*CORE_TOOLS, "run_sdmx_script"}
+    if profile == "surfer":
+        return available & set(SURFER_TOOLS)
     named = available & {name.strip() for name in profile.split(",")}
     return named or available - set(CORE_ONLY)
 

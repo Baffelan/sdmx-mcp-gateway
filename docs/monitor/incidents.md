@@ -4,6 +4,91 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-25T00:43Z - cycle 1835
+
+Previous state for comparison: `last_cycle_id` 1832, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ `provider_down`, NBB and the other ten `healthy`, from
+this routine's own prior run (branch `claude/sleepy-dijkstra-af5ozf`, this
+same branch, already merged into `main`). Current cycle 1835, `stale: false`,
+`gateway_up: true`, `drift: []`. Scanned `/api/history?hours=48` across
+cycles 1833-1835 (the gap between runs), and the full 48h window for NBB
+specifically to confirm it had no prior flapping.
+
+**Changed: NBB healthy -> provider_down.** First failing cycle was 1834
+(2026-12-24T21:40:23Z); still down at 1835. `last_success`
+2026-12-24T19:40:23Z (cycle 1833), so 4h since last success, 2 cycles
+continuous down at the time of this run. NBB was healthy for the entire
+preceding 48h window before that (back to cycle 1812) - this is new, not a
+resurfacing flap.
+
+**Cycle saw:** gateway metadata: `Error: Redirect response '302 Moved
+Temporarily' for url 'https://nsidisseminate-stat.nbb.be/rest/dataflow/all/all/latest'`,
+redirecting to `https://www.nbb.be/en/maintenance`; gateway data: probe
+status empty (zero observations); direct metadata: HTTP 200 but "response
+contains no Dataflow element"; direct data: HTTP 200 but "no observations in
+response"; direct json: HTTP 200 but "response is not JSON (content-type:
+text/html; charset=utf-8)". Every path and kind agrees: NBB.Stat is serving
+its maintenance page for every URL, SDMX-ML and SDMX-JSON alike, with a
+200/302 instead of an error status.
+
+**Live recheck:** could not reach `nsidisseminate-stat.nbb.be` directly from
+this session; the environment's network allowlist does not include NBB's
+host (this is the same, already-flagged allowlist gap carried in prior runs'
+open items; see below). Relying on the monitor's own direct-path check,
+which is unaffected by that gap and independently confirms the maintenance
+page on both the gateway and direct paths.
+
+**Classification:** `provider_down`, theirs. The gateway and direct paths
+fail identically (both see the maintenance redirect/page), so nothing here
+points at a gateway bug.
+
+**Contracts note:** this cycle's `/api/contracts` matrix shows several NBB
+assertions as `broken` (`encoding:structure_xml`, `errors:missing_artefact`,
+`constraint:availableconstraint`, `constraint:obs_count`) and one
+`capability_appeared` (`dialect:sdmx3`, expected 404 now observing 200).
+These are read as artifacts of the maintenance page returning HTTP 200/HTML
+for every query shape, not genuine capability changes - a maintenance page
+answers every URL with 200, so it looks like it "supports" SDMX 3.0 and
+"changed" its error semantics purely because it does not 404 on anything.
+The `changes` diff array itself shows no NBB entries (only ILO's familiar
+403/500 toggle), consistent with these values having already appeared at
+cycle 1834, not between 1834 and 1835. Not treated as a separate contract
+finding; folded into the provider_down classification above. Will need
+re-checking against real SDMX-ML behaviour once NBB recovers, to confirm
+these assertions return to their pre-outage values rather than reflecting
+an actual change made during the maintenance window.
+
+**Could not determine:** whether this is planned maintenance with a known
+end time or an unannounced outage; the redirect target
+(`https://www.nbb.be/en/maintenance`) strongly suggests planned maintenance,
+but NBB gives no further signal this routine can check from here.
+
+**Recommended action:** watch next run; one down cycle pair plus a clear
+maintenance-page redirect is enough to classify but not enough to escalate
+further. No checkpoint set yet; if still down past ~24h continuous (next
+run would be ~10h since first failure, so likely the run after), set one
+then following this routine's existing ABS/BIS/STATSNZ pattern.
+
+**STATSNZ: crossed the ~24h-continuous checkpoint** the previous run set
+explicitly ("escalate at ~24h continuous (likely next run) if still down, or
+immediately on recovery"). `last_success` 2026-12-23T19:40:23Z; cycle 1835
+started 2026-12-24T23:40:23Z, 28h0m later. Same HTTP 403 shape on every
+check across cycles 1829-1835: gateway metadata `Error: 403 Forbidden`,
+gateway data `probe status: error; HTTP 403`, direct metadata/data `HTTP
+403` (direct json stays skipped by design). No change in shape, no human
+action on `SDMX_STATSNZ_KEY` observable from this routine.
+**Classification:** `provider_down`, theirs; unchanged. **Could not
+determine:** whether the API key itself is the cause (vs. a provider-side
+block) - this routine cannot read or test the key's value. **Checkpoint
+reset:** escalate again at ~48h continuous (matching ABS/BIS's cadence) or
+immediately on any shape change or recovery.
+
+**ABS, BIS, ILO: no change**, all still `provider_down`/chronic-unstable
+with the same shapes as the last several runs (ABS 42h continuous HTTP 503;
+BIS 40h continuous HTTP 503; ILO 40h continuous, still toggling 403/500/403
+across checks cycle to cycle). Not re-reported in detail; checkpoints
+carried forward unchanged in the state file.
+
 ## 2026-12-24T12:44Z - cycle 1829
 
 Previous state for comparison: `last_cycle_id` 1826, `endpoint_status_at_last_run`

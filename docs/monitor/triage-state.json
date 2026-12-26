@@ -1,9 +1,9 @@
 {
-  "last_cycle_id": 1847,
-  "last_cycle_started_at": "2026-12-25T23:40:23+00:00",
-  "last_run": "2026-12-26T00:42Z",
+  "last_cycle_id": 1850,
+  "last_cycle_started_at": "2026-12-26T05:40:23+00:00",
+  "last_run": "2026-12-26T06:42Z",
   "baseline_established": true,
-  "alerted": false,
+  "alerted": true,
   "endpoint_status_at_last_run": {
     "ABS": "provider_down",
     "BIS": "provider_down",
@@ -13,7 +13,7 @@
     "FSO": "healthy",
     "ILO": "provider_down",
     "IMF": "healthy",
-    "NBB": "provider_down",
+    "NBB": "healthy",
     "OECD": "healthy",
     "SBS": "healthy",
     "SPC": "healthy",
@@ -22,15 +22,15 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "No status change and no contract change this run. All 15 endpoints matched their last-recorded status across cycles 1838-1847 (checked /api/history to cover the gap since cycle 1844; no flapping in between). /api/contracts 'changes' array held 6 entries, all for ILO, all 'was 500, now 403' (auth:listing, encoding:structure_xml, errors:missing_artefact, references:all/descendants/parentsandsiblings): this is the already-documented 403/500/400 toggling within ILO's chronic provider_down state, not a new finding. Scanned the full matrix, not just the diff: every 'broken' or 'capability_appeared' verdict in the matrix belongs to one of the five already-down endpoints (ABS, BIS, ILO, NBB, STATSNZ); NBB's dialect:sdmx3 capability_appeared (404->200) is unchanged from prior runs and still read as a maintenance-page artifact, not a new signal.",
-    "NBB: still provider_down, ~28h continuous since last_success 2026-12-24T19:40:23Z. Passed the ~24h checkpoint carried forward from the last run; same maintenance-redirect shape as before, status unchanged, so this stays silent per the 'stay silent on chronic known failures' rule (same pattern already applied to ABS/BIS/STATSNZ). Not yet re-tried for a live recheck: the environment's network allowlist still does not include nsidisseminate-stat.nbb.be (confirmed blocked again this run, HTTP 403 from the agent proxy). Checkpoint carried forward to ~48h continuous or any shape change/recovery.",
-    "ABS: still provider_down, ~66h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape, no change. Checkpoint carried forward to ~72h continuous (likely next run) or any shape change/recovery.",
-    "BIS: still provider_down, ~64h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change. Checkpoint carried forward to ~72h continuous (likely next run) or shape change/recovery, to match ABS.",
-    "STATSNZ: still provider_down, ~52h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape, no change. Already past the ~48h checkpoint set last run; status unchanged and chronic, stays silent. Checkpoint carried forward to ~72h continuous or any shape change/recovery.",
-    "ILO: still provider_down, ~64h continuous since last_success 2026-12-23T07:40:23Z. Continues toggling 403/500/400 across checks cycle to cycle (see contract changes above); treated as continuing noise within a chronic provider_down, not a new finding. No duration-based checkpoint; watching for an actual recovery to healthy as the next real signal.",
-    "Housekeeping (actionable, not an incident): this skill's documented 'Network access' allowlist still does not list lustat.statec.lu, nsidisseminate-stat.nbb.be or disseminate.stats.swiss. Blocked a live recheck of NBB again this run. Not fixed since last flagged.",
+    "NBB recovered: provider_down -> healthy at cycle 1850, after ~32h (cycles 1834-1849) of the www.nbb.be/en/maintenance redirect. All checks and all 14 contract assertions read ok/conforms, including the three that had been maintenance-page artifacts (encoding:structure_xml, errors:missing_artefact, dialect:sdmx3) now showing genuine NBB.Stat behaviour. Reported as an ALERT this run. Watching for a recurrence of the same failure mode.",
+    "ABS: still provider_down, now ~72h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape, no change. Hit the ~72h checkpoint carried forward from the last run; stays silent per the chronic-known-failure rule. Next checkpoint: ~96h continuous or any shape change/recovery.",
+    "BIS: still provider_down, ~70h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change. Checkpoint carried forward to ~72-96h continuous or shape change/recovery.",
+    "STATSNZ: still provider_down, ~58h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape, no change. Already past the ~48h and ~72h checkpoints; stays silent. Checkpoint carried forward to ~72h (imminent) or any shape change/recovery.",
+    "ILO: still provider_down, ~70h continuous since last_success 2026-12-23T07:40:23Z. Continues toggling 403/500/400 across checks cycle to cycle (six more contract 'changes' entries this run, all within the same known toggle); treated as continuing noise within a chronic provider_down, not a new finding. No duration-based checkpoint; watching for an actual recovery to healthy as the next real signal.",
+    "OECD: encoding:structure_xml contract 'changes' entry this run was only a reordering of the same content-type parameters (charset and version swapped position in the header), not a behaviour change. Not reported as a finding.",
+    "Housekeeping (actionable, not an incident): this skill's documented 'Network access' allowlist still does not list lustat.statec.lu, nsidisseminate-stat.nbb.be or disseminate.stats.swiss. Blocked a live recheck of NBB again this run (confirmed HTTP 403 from the agent proxy). Not fixed since last flagged.",
     "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', diverges from main far upstream, cannot be cleanly merged as-is). Confirmed still unmerged this run. Flagged for a human to prune.",
-    "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s. Worth correcting the skill doc's number; does not affect any finding in this run.",
+    "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s. Worth correcting the skill doc's number; does not affect any finding in this run. Still uncorrected.",
     "Architectural facts, not incidents, assumed stable (when the endpoint is otherwise healthy): ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped) when the endpoint's direct path is otherwise up.",
     "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead."
   ]

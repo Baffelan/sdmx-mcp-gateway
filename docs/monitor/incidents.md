@@ -4,6 +4,69 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-26T06:42Z - cycle 1850
+
+Previous state for comparison: `last_cycle_id` 1847, `endpoint_status_at_last_run`
+ABS/BIS/ILO/NBB/STATSNZ `provider_down`, the other nine `healthy`, from this
+routine's own prior run (branch `claude/sleepy-dijkstra-bigq5a`, this same
+branch, not yet merged at the time this run started). Current cycle 1850,
+`stale: false`, `gateway_up: true`, `drift: []`. Checked `/api/history?hours=48`
+across cycles 1847-1850 (the gap since the last run) for every endpoint: only
+NBB's status changed.
+
+**Changed: NBB provider_down -> healthy.** First healthy cycle is 1850
+(2026-12-26T05:40:23Z); it was `provider_down` continuously from cycle 1834
+(2026-12-24T21:40:23Z) through cycle 1849 (2026-12-26T03:40:23Z), about 32
+hours (16 cycles) of the "www.nbb.be/en/maintenance" redirect documented in
+the 2026-12-25T00:43Z entry below.
+
+**Cycle saw:** all five checks passing - gateway metadata ok, gateway data ok
+(3704 observations, sample -21.2 for 2002-Q4), direct metadata HTTP 200,
+direct data HTTP 200 (48 observations, same sample value and period), direct
+json HTTP 200. All 14 contract assertions for NBB read `ok`, including three
+that flipped back to genuine behaviour rather than the maintenance-page
+artifact: `encoding:structure_xml` now reports the real SDMX structure
+content type (was `text/html`), `errors:missing_artefact` now returns a
+correct 404 (was 200, the maintenance page masquerading as success), and
+`dialect:sdmx3` now returns 404 as expected (was 200 - the
+`capability_appeared` noted in prior runs as a maintenance-page artifact).
+This pattern was exactly what the prior run's carried-forward note predicted
+would happen on a genuine recovery, so it corroborates that this is a real
+fix at NBB, not another maintenance-page quirk.
+
+**Live recheck:** not possible. This session's network allowlist still does
+not include `nsidisseminate-stat.nbb.be`, so a direct request from this
+environment gets `HTTP 403` from the agent proxy before it reaches NBB
+(same housekeeping gap noted in the last three runs). Relied on the
+monitor's own direct-path check instead, which ran from the monitor's
+environment and agrees with the gateway path.
+
+**Classification:** provider-side recovery (`healthy`, both gateway and
+direct paths passing; nothing in our code changed).
+
+**History:** resolved as of cycle 1850, after 32 hours continuous down. No
+flapping in the preceding 48h window prior to the outage (healthy back to
+at least cycle 1812, per the 2026-12-25T00:43Z entry).
+
+**Recommended action:** none. Treat as resolved; no code change needed on
+our side. Continue watching for a recurrence, since this is the same
+NBB.Stat maintenance-page failure mode seen before.
+
+**Could not determine:** whether NBB's own maintenance window is now over
+for good or could recur; the provider gives no public status page we checked.
+
+**Unrelated, not reported as changes:** ILO's contract `changes` this cycle
+(six entries, all `was 403, now 500` or `now 400`) are the already-documented
+403/500/400 toggling within ILO's chronic `provider_down` state (unchanged
+status, so not a finding). OECD's `encoding:structure_xml` change is only a
+reordering of the same content-type parameters (`charset` and `version`
+swapped position), not a behaviour change. ABS, BIS, ILO and STATSNZ remain
+`provider_down` with unchanged failure shapes; ABS crossed the ~72h
+continuous-down mark this run (last success 2026-12-23T05:40:23Z), carried
+forward as a checkpoint, not an incident. The unmerged branch
+`claude/sleepy-dijkstra-1odcgk` is still on origin with no PR; still flagged
+for a human to prune, not acted on here.
+
 ## 2026-12-25T00:43Z - cycle 1835
 
 Previous state for comparison: `last_cycle_id` 1832, `endpoint_status_at_last_run`

@@ -14,8 +14,10 @@ import io
 import logging
 import xml.etree.ElementTree as ET
 from collections.abc import Awaitable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -28,6 +30,13 @@ if TYPE_CHECKING:
     from sdmx_progressive_client import SDMXProgressiveClient
 
 logger = logging.getLogger(__name__)
+
+# suggest_nonempty_queries: how long it may take in all, how long one alternative may
+# take (ECB needs 9 to 15 s for a query with a dimension left open), and how many are
+# probed at once, over all the calls running for a provider.
+SUGGEST_TIME_LIMIT_S = 30.0
+SUGGEST_PROBE_TIMEOUT_MS = 20_000
+SUGGEST_AT_ONCE = 4
 
 # Dimension IDs commonly used for geography across SDMX providers
 GEO_DIMENSION_IDS = frozenset({
@@ -957,7 +966,7 @@ async def suggest_nonempty_queries(
 
     If the original query is non-empty, returns immediately.
     Otherwise, generates single-dimension relaxations and probes them
-    within a strict budget.
+    within a strict budget and within SUGGEST_TIME_LIMIT_S.
 
     Args:
         client: SDMX client for probing and DSD access.
@@ -969,67 +978,122 @@ async def suggest_nonempty_queries(
 
     Returns a dict matching the SuggestionResult schema.
     """
-    fingerprint = normalize_query_fingerprint(data_url)
-    probes_used = 0
+    search = _SuggestionSearch()
+    timed_out = False
+    try:
+        async with asyncio.timeout(SUGGEST_TIME_LIMIT_S):
+            await _search_nonempty_queries(
+                client, data_url, relax_dimensions, max_suggestions, max_probes, intent_hint, search,
+            )
+    except TimeoutError:
+        timed_out = True
+        search.notes.append(
+            "Stopped at the " + format(SUGGEST_TIME_LIMIT_S, "g") + " s time limit; the provider "
+            "is answering slowly."
+        )
+
+    # In rank order, whichever answered first.
+    nonempty = [i for i in sorted(search.answers) if search.answers[i]["status"] == "nonempty"]
+    suggestions = [
+        {
+            "rank": rank,
+            "change_summary": search.candidates[i]["change_summary"],
+            "changed_dimensions": search.candidates[i]["changed_dimensions"],
+            "suggested_data_url": search.candidates[i]["url"],
+            "probe_result": {
+                key: search.answers[i][key]
+                for key in ("status", "observation_count", "series_count", "time_period_count")
+            },
+        }
+        for rank, i in enumerate(nonempty[:max_suggestions], start=1)
+    ]
+    # A probe that failed says nothing about the data, so it must not pass for "empty".
+    unread = [
+        "+".join(search.candidates[i]["changed_dimensions"])
+        for i in range(len(search.candidates) if timed_out else search.started)
+        if search.answers.get(i, {"status": "error"})["status"] == "error"
+    ]
+    if unread and len(suggestions) < max_suggestions:
+        search.notes.append(
+            "Not checked, because the provider did not answer in time or failed: the alternatives "
+            "that relax " + ", ".join(unread) + ". They may well have data; leave one of those "
+            "filters out of the query and probe it."
+        )
+    return {
+        "original_status": search.original_status,
+        "original_query_fingerprint": normalize_query_fingerprint(data_url),
+        "suggestions": suggestions,
+        "probes_used": search.probes_used,
+        "notes": search.notes,
+    }
+
+
+# One client serves a provider for the whole process.
+_suggest_slots: WeakKeyDictionary[SDMXProgressiveClient, asyncio.Semaphore] = WeakKeyDictionary()
+
+
+@dataclass
+class _SuggestionSearch:
+    """What a search has found so far, so that a time limit still returns it."""
+
+    original_status: str = "error"
+    probes_used: int = 0
+    candidates: list[dict[str, Any]] = field(default_factory=list)
+    started: int = 0  # candidates[:started] were asked for
+    answers: dict[int, dict[str, Any]] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+
+
+async def _search_nonempty_queries(
+    client: SDMXProgressiveClient,
+    data_url: str,
+    relax_dimensions: list[str] | None,
+    max_suggestions: int,
+    max_probes: int,
+    intent_hint: str,
+    search: _SuggestionSearch,
+) -> None:
+    """Probe the original query, then its relaxations, recording each step in `search`."""
+    slots = _suggest_slots.setdefault(client, asyncio.Semaphore(SUGGEST_AT_ONCE))
 
     # Step 1: Probe the original query
-    original_result, calls_used = await _evaluate_query_for_suggestions(
-        client=client,
-        data_url=data_url,
-    )
-    probes_used += calls_used
+    async with slots:
+        original, calls_used = await _evaluate_query_for_suggestions(
+            client=client,
+            data_url=data_url,
+        )
+    search.original_status = original["status"]
+    search.probes_used += calls_used
 
-    if original_result["status"] == "nonempty":
-        return {
-            "original_status": "nonempty",
-            "original_query_fingerprint": fingerprint,
-            "suggestions": [],
-            "probes_used": probes_used,
-            "notes": [],
-        }
+    if original["status"] == "nonempty":
+        return
 
     # Step 2: Parse the URL and get DSD for dimension names
     parsed = parse_sdmx_data_url(data_url)
     if parsed is None:
-        return {
-            "original_status": original_result["status"],
-            "original_query_fingerprint": fingerprint,
-            "suggestions": [],
-            "probes_used": probes_used,
-            "notes": ["Could not parse data URL for relaxation."],
-        }
+        search.notes.append("Could not parse data URL for relaxation.")
+        return
 
     # Extract dataflow ID (strip agency/version if present)
-    raw_flow = parsed["dataflow_id"]
-    flow_ref = _parse_flow_ref(raw_flow, client.agency_id)
+    flow_ref = _parse_flow_ref(parsed["dataflow_id"], client.agency_id)
     dataflow_id = flow_ref["dataflow_id"]
-    agency_id = flow_ref["agency_id"]
-    version = flow_ref["version"]
 
     # Get dimension names from DSD
     try:
         structure = await client.get_structure_summary(
             dataflow_id=dataflow_id,
-            agency_id=agency_id,
-            version=version,
+            agency_id=flow_ref["agency_id"],
+            version=flow_ref["version"],
         )
     except httpx.HTTPError as exc:
-        return {
-            "original_status": original_result["status"],
-            "original_query_fingerprint": fingerprint,
-            "suggestions": [],
-            "probes_used": probes_used,
-            "notes": ["Error: could not fetch the structure of " + dataflow_id + ": " + str(exc)[:200]],
-        }
+        search.notes.append(
+            "Error: could not fetch the structure of " + dataflow_id + ": " + str(exc)[:200]
+        )
+        return
 
     if structure is None:
-        return {
-            "original_status": original_result["status"],
-            "original_query_fingerprint": fingerprint,
-            "suggestions": [],
-            "probes_used": probes_used,
-            "notes": ["Could not fetch DSD for " + dataflow_id + "."],
-        }
+        search.notes.append("Could not fetch DSD for " + dataflow_id + ".")
+        return
 
     # Build ordered dimension name list (excluding TimeDimension)
     if hasattr(structure, "dimensions"):
@@ -1049,58 +1113,43 @@ async def suggest_nonempty_queries(
     )
 
     # Step 4: Rank candidates by intent
-    candidates = _rank_candidates(candidates, intent_hint)
+    search.candidates = _rank_candidates(candidates, intent_hint)
 
-    # Step 5: Probe candidates within budget
-    suggestions: list[dict[str, Any]] = []
-    rank = 0
+    # Step 5: Probe candidates within budget, a few at a time
+    def found() -> int:
+        return sum(answer["status"] == "nonempty" for answer in search.answers.values())
 
-    for candidate in candidates:
-        if probes_used >= max_probes:
-            break
-        if len(suggestions) >= max_suggestions:
-            break
+    async def probe_next() -> None:
+        while (
+            search.started < len(search.candidates)
+            and search.probes_used < max_probes
+            and found() < max_suggestions
+        ):
+            i = search.started
+            search.started += 1
+            search.probes_used += 1
+            async with slots:
+                search.answers[i], _ = await _evaluate_query_for_suggestions(
+                    client=client,
+                    data_url=search.candidates[i]["url"],
+                    csv_timeout_ms=SUGGEST_PROBE_TIMEOUT_MS,
+                )
 
-        probe_result, calls_used = await _evaluate_query_for_suggestions(
-            client=client,
-            data_url=candidate["url"],
-        )
-        probes_used += calls_used
+    async with asyncio.TaskGroup() as group:
+        for _ in range(min(SUGGEST_AT_ONCE, max_suggestions)):
+            group.create_task(probe_next())
 
-        if probe_result["status"] == "nonempty":
-            rank += 1
-            suggestions.append({
-                "rank": rank,
-                "change_summary": candidate["change_summary"],
-                "changed_dimensions": candidate["changed_dimensions"],
-                "suggested_data_url": candidate["url"],
-                "probe_result": {
-                    "status": "nonempty",
-                    "observation_count": probe_result["observation_count"],
-                    "series_count": probe_result["series_count"],
-                    "time_period_count": probe_result["time_period_count"],
-                },
-            })
-
-    notes: list[str] = []
-    if probes_used >= max_probes and len(suggestions) < max_suggestions:
-        notes.append(
+    if search.probes_used >= max_probes and found() < max_suggestions:
+        search.notes.append(
             "Probe budget exhausted (" + str(max_probes) + " probes). "
             "Not all candidates were tested."
         )
-
-    return {
-        "original_status": original_result["status"],
-        "original_query_fingerprint": fingerprint,
-        "suggestions": suggestions,
-        "probes_used": probes_used,
-        "notes": notes,
-    }
 
 
 async def _evaluate_query_for_suggestions(
     client: SDMXProgressiveClient,
     data_url: str,
+    csv_timeout_ms: int = 10_000,
 ) -> tuple[dict[str, Any], int]:
     """Evaluate a candidate query using availability first, then CSV fallback."""
     availability = await _preflight_with_availableconstraint(
@@ -1122,7 +1171,7 @@ async def _evaluate_query_for_suggestions(
         data_url=data_url,
         sample_limit=0,
         max_distinct_per_dim=0,
-        timeout_ms=10000,
+        timeout_ms=csv_timeout_ms,
     )
     return result, 1
 

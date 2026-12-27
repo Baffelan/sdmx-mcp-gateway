@@ -29,7 +29,7 @@ MCP call → @mcp.tool wrapper (main_server.py)
   - `get_structure_diagram`, `compare_structures`, and the endpoint tools
 - **Impl modules:**
   - `tools/sdmx_tools.py`: listing, structure, codes, availability, validation, key/URL building.
-  - `tools/probing_tools.py`: `probe_data_url`, `suggest_nonempty_queries`.
+  - `tools/probing_tools.py`: `probe_data_url`, `suggest_nonempty_queries` (probes `SUGGEST_AT_ONCE` alternatives at a time within `SUGGEST_TIME_LIMIT_S`; one the provider did not answer for is named in the notes, never passed off as empty).
   - `tools/find_data.py`: `find_data`, `describe_data`, plus reading names in filters (`read_filters`) and explaining empty queries (`explain_empty`) for `get_observations`.
   - `tools/observations.py`: `get_observations`, the only tool meant to supply figures for an answer.
   - `tools/reference_metadata.py`: reference metadata.

@@ -646,6 +646,169 @@ class TestSuggestNonemptyQueries:
         assert len(time_suggestions) >= 1
 
     @pytest.mark.asyncio
+    async def test_a_slow_provider_cannot_hold_the_tool_past_its_time_limit(
+        self, mock_client, monkeypatch
+    ):
+        """Up to 20 probes ran one after another, each allowed 10 s plus 10 s, with no
+        overall limit. On a slow provider one call took 181 s and used up the caller's
+        whole time limit. What was verified before the limit must still come back."""
+        import asyncio
+        import time
+
+        from tools import probing_tools
+
+        monkeypatch.setattr(probing_tools, "SUGGEST_TIME_LIMIT_S", 0.3)
+        answers = [(200, SAMPLE_CSV_EMPTY), (200, SAMPLE_CSV_NONEMPTY)]
+
+        async def side_effect(*args, **kwargs):
+            if answers:
+                return answers.pop(0)
+            await asyncio.sleep(5)
+            return (200, SAMPLE_CSV_NONEMPTY)
+
+        mock_client.fetch_data_probe = AsyncMock(side_effect=side_effect)
+
+        started = time.perf_counter()
+        result = await probing_tools.suggest_nonempty_queries(
+            client=mock_client, data_url=SAMPLE_URL,
+        )
+
+        assert time.perf_counter() - started < 2
+        assert result["original_status"] == "empty"
+        assert [s["rank"] for s in result["suggestions"]] == [1]
+        assert any("time limit" in n for n in result["notes"])
+        assert any("GEO_PICT, INDICATOR, TIME_PERIOD" in n for n in result["notes"])
+        assert not any("budget" in n for n in result["notes"])
+
+    @pytest.mark.asyncio
+    async def test_a_slow_structure_request_counts_towards_the_time_limit(
+        self, mock_client, monkeypatch
+    ):
+        import asyncio
+        import time
+
+        from tools import probing_tools
+
+        monkeypatch.setattr(probing_tools, "SUGGEST_TIME_LIMIT_S", 0.3)
+        mock_client.fetch_data_probe = AsyncMock(return_value=(200, SAMPLE_CSV_EMPTY))
+
+        async def slow_structure(**kwargs):
+            await asyncio.sleep(5)
+
+        mock_client.get_structure_summary = AsyncMock(side_effect=slow_structure)
+
+        started = time.perf_counter()
+        result = await probing_tools.suggest_nonempty_queries(
+            client=mock_client, data_url=SAMPLE_URL,
+        )
+
+        assert time.perf_counter() - started < 2
+        assert result["original_status"] == "empty"
+        assert result["suggestions"] == []
+        assert any("time limit" in n for n in result["notes"])
+
+    @pytest.mark.asyncio
+    async def test_an_original_query_that_outlasts_the_limit_is_not_called_empty(
+        self, mock_client, monkeypatch
+    ):
+        import asyncio
+
+        from tools import probing_tools
+
+        monkeypatch.setattr(probing_tools, "SUGGEST_TIME_LIMIT_S", 0.2)
+
+        async def slow_probe(*args, **kwargs):
+            await asyncio.sleep(5)
+
+        mock_client.fetch_data_probe = AsyncMock(side_effect=slow_probe)
+
+        result = await probing_tools.suggest_nonempty_queries(
+            client=mock_client, data_url=SAMPLE_URL,
+        )
+
+        assert result["original_status"] == "error"
+        assert result["suggestions"] == []
+        assert any("time limit" in n for n in result["notes"])
+
+    @pytest.mark.asyncio
+    async def test_an_alternative_the_provider_did_not_answer_for_is_named(self, mock_client):
+        """ECB takes 9 to 15 s over a relaxed query and each probe was given 10 s, so
+        every alternative failed. The tool answered "empty, no suggestions" with no
+        note, although relaxing DATA_PROVIDER had data."""
+        from tools.probing_tools import suggest_nonempty_queries
+
+        async def side_effect(url, **kwargs):
+            if "/A.FJ.KAVA_PROD?" in url and "startPeriod" in url:
+                return (200, SAMPLE_CSV_EMPTY)
+            return (0, "timeout")
+
+        mock_client.fetch_data_probe = AsyncMock(side_effect=side_effect)
+
+        result = await suggest_nonempty_queries(client=mock_client, data_url=SAMPLE_URL)
+
+        assert result["original_status"] == "empty"
+        assert result["suggestions"] == []
+        unread = [n for n in result["notes"] if "did not answer" in n]
+        assert len(unread) == 1
+        assert "FREQ" in unread[0] and "TIME_PERIOD" in unread[0]
+
+    @pytest.mark.asyncio
+    async def test_alternatives_are_probed_a_few_at_a_time_and_ranked_in_order(self, mock_client):
+        import asyncio
+
+        from tools.probing_tools import suggest_nonempty_queries
+
+        running = most = calls = 0
+
+        async def side_effect(*args, **kwargs):
+            nonlocal running, most, calls
+            calls += 1
+            if calls == 1:
+                return (200, SAMPLE_CSV_EMPTY)
+            running += 1
+            most = max(most, running)
+            await asyncio.sleep(0.05 / calls)  # later ones answer first
+            running -= 1
+            return (200, SAMPLE_CSV_NONEMPTY)
+
+        mock_client.fetch_data_probe = AsyncMock(side_effect=side_effect)
+
+        result = await suggest_nonempty_queries(client=mock_client, data_url=SAMPLE_URL)
+
+        assert 1 < most <= 4
+        assert [s["rank"] for s in result["suggestions"]] == [1, 2, 3, 4]
+        assert [s["changed_dimensions"] for s in result["suggestions"]] == [
+            ["FREQ"], ["GEO_PICT"], ["INDICATOR"], ["TIME_PERIOD"],
+        ]
+
+    @pytest.mark.asyncio
+    async def test_calls_side_by_side_share_the_probes_a_provider_gets(self, mock_client):
+        """A model asks for alternatives to three empty queries at once. Four probes for
+        each made twelve, and SPC's public server went from 12 to 38 s per answer."""
+        import asyncio
+
+        from tools.probing_tools import suggest_nonempty_queries
+
+        running = most = 0
+
+        async def side_effect(url, **kwargs):
+            nonlocal running, most
+            running += 1
+            most = max(most, running)
+            await asyncio.sleep(0.01)
+            running -= 1
+            return (200, SAMPLE_CSV_EMPTY)
+
+        mock_client.fetch_data_probe = AsyncMock(side_effect=side_effect)
+
+        results = await asyncio.gather(
+            *(suggest_nonempty_queries(client=mock_client, data_url=SAMPLE_URL) for _ in range(3))
+        )
+
+        assert most <= 4
+        assert [r["probes_used"] for r in results] == [5, 5, 5]
+
+    @pytest.mark.asyncio
     async def test_suggestions_use_availability_without_csv_for_empty_candidate(self, mock_client):
         from tools.probing_tools import suggest_nonempty_queries
 

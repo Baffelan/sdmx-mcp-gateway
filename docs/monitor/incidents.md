@@ -4,6 +4,58 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-27T18:43Z - cycle 1868
+
+Previous state for comparison: `last_cycle_id` 1865, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ `provider_down`, the other ten `healthy`, from this
+routine's own prior run on this same branch. Current cycle 1868, `stale: false`,
+`gateway_up: true` (latency 118ms), `drift: []`. Checked `/api/history?hours=48`
+across cycles 1865-1868: only ESTAT's status changed, and only at the very
+latest cycle (1865-1867 were all healthy).
+
+**Changed:** ESTAT healthy -> gateway_issue
+
+**Cycle saw:** `failing: ["gateway metadata: tool call list_dataflows timed out
+after 120.0s"]`. Only the gateway metadata check failed; no contract assertion
+for ESTAT reads `broken` this cycle.
+
+**Live recheck:** fetched ESTAT's dataflow listing directly
+(`GET https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest?references=none`)
+just now: HTTP 200 in 34.2s, well inside the 120s deadline. Disagrees with the
+cycle's result, consistent with a transient slow response from ESTAT at cycle
+1868's run time rather than a standing problem.
+
+**Classification:** `gateway_issue` per the monitor's derivation (gateway path
+failed; this live recheck of the direct path succeeded), but the failure mode
+itself - `list_dataflows` timing out under load against ESTAT specifically -
+is the documented quirk in this skill's own notes ("ESTAT: list_dataflows
+times out ... under load, then recovers ... our own call deadline firing,
+working as designed"). The skill's prior note said the threshold was 60s; the
+actual message now confirms it is 120s, matching the correction already
+recorded in the previous run's `open_items`.
+
+**History:** new as of cycle 1868 only; ESTAT was healthy for the preceding 3
+checked cycles (1865-1867) and, per this skill's own flapping notes, has shown
+this exact failure shape before (previously recorded at cycles 54-55). No
+other endpoint moved; ABS, BIS, ILO and STATSNZ remain `provider_down`,
+unchanged from the previous run (see `open_items` below for their running
+checkpoints). The six ILO contract `changes` this cycle (auth:listing,
+dialect- and reference-code flips between 403/500) are the same chronic
+code-flipping noise already documented for ILO while it stays `provider_down`;
+not a new finding.
+
+**Recommended action:** no code change. This is our own 120s call deadline
+firing against a slow ESTAT response, matching documented prior behaviour; the
+live recheck already shows ESTAT answering well inside that deadline. Watch
+the next cycle to confirm it reads `healthy` again; only escalate if ESTAT
+shows `gateway_issue` or `list_dataflows` timeouts in two or more consecutive
+cycles, which would be new.
+
+**Could not determine:** whether ESTAT was genuinely slower than usual at
+17:40 UTC or whether this was ordinary variance; the monitor does not record
+per-check latency for the gateway metadata probe, only pass/fail and the
+timeout message.
+
 ## 2026-12-26T06:42Z - cycle 1850
 
 Previous state for comparison: `last_cycle_id` 1847, `endpoint_status_at_last_run`

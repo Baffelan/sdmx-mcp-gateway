@@ -4,6 +4,59 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-28T18:43Z - cycle 1880
+
+Previous state for comparison: `last_cycle_id` 1877, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ `provider_down`, the other ten `healthy`, from this
+routine's own prior run on this same branch. Current cycle 1880,
+`stale: false`, `gateway_up: true` (latency 102ms), `drift: []`. Checked
+`/api/history?hours=48` across cycles 1870-1880: only ECB's status changed.
+
+**Changed:** ECB healthy -> degraded -> healthy (flapped between runs, already
+resolved by the time this run started)
+
+**Cycle saw:** cycle 1878 (13:40:23Z) healthy, no failing checks. Cycle 1879
+(15:40:23Z) `degraded`, failing check `direct json: ReadTimeout:`. Cycle 1880
+(17:40:23Z) back to `healthy`, no failing checks. Only the direct-json check
+failed; gateway path and direct metadata were not implicated in cycle 1879.
+
+**Live recheck:** fetched ECB's data API directly just now (a data query with
+an SDMX-JSON `Accept` header, and a dataflow-list query with a structure-JSON
+`Accept` header): both answered in under 1 second with HTTP 406, the expected
+content-negotiation shape already documented in `config.py` (ECB does not
+serve standard SDMX-JSON for these paths; this is unrelated to the timeout).
+No ReadTimeout reproduced. ECB is responsive now.
+
+**Classification:** provider-side, single-cycle transient on the direct path
+only. `ECB is no longer a known failure` per the skill doc still holds: this
+is not the old `HTTP 406 from provider` pattern that the gateway's text/csv
+retry fixed, and the gateway was never implicated.
+
+**History:** new as of cycle 1879, isolated to that one cycle; ECB was
+healthy at every cycle from 1870 through 1878 and again from 1880 onward.
+No prior ReadTimeout-type flap recorded for ECB in this routine's history.
+
+**Recommended action:** none; treat as a one-off until it recurs. If a
+`direct json: ReadTimeout` on ECB shows up again within the next few cycles,
+escalate and check whether it correlates with ECB-side load or a change on
+the monitor's network path.
+
+**Could not determine:** whether the single ReadTimeout at cycle 1879 was
+genuine ECB-side latency or a transient hiccup between the monitor and ECB;
+the monitor's history payload keeps only the error string, not response
+timing detail, for this check.
+
+Also this run: the four chronic `provider_down` endpoints (ABS, BIS, ILO,
+STATSNZ) held the same shape as the previous run, same HTTP-error signatures,
+no recovery. Durations since last success: ABS 133h, BIS 131h, ILO 131h,
+STATSNZ 119h (checkpoints carried forward per prior runs: ABS/BIS to ~144h,
+STATSNZ to ~120h, next check should confirm shape or note the crossing). The
+`/api/contracts` `changes` array held only the ILO 500<->403 toggle across the
+same six `references:*` assertions as before; the `matrix` broken-entry scan
+found no endpoint outside the four known chronic ones, and no
+`capability_appeared` verdicts. This chronic toggle is the same noise pattern
+flagged in every recent run, not treated as a new finding.
+
 ## 2026-12-28T00:44Z - cycle 1871
 
 Previous state for comparison: `last_cycle_id` 1868, `endpoint_status_at_last_run`

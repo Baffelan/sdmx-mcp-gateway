@@ -4,6 +4,79 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-28T00:44Z - cycle 1871
+
+Previous state for comparison: `last_cycle_id` 1868, `endpoint_status_at_last_run`
+ESTAT `gateway_issue`, ABS/BIS/ILO/STATSNZ `provider_down`, the other nine
+`healthy`, from this routine's own prior run on this same branch. Current
+cycle 1871, `stale: false`, `gateway_up: true` (latency 114ms), `drift: []`.
+Checked `/api/history?hours=48` across cycles 1868-1871: only ESTAT's status
+changed.
+
+**Changed:** ESTAT gateway_issue -> healthy
+
+**Cycle saw:** per-cycle detail from `/api/cycle/{id}` shows the gateway
+metadata check (`list_dataflows`) still timing out at cycle 1869
+(`"tool call list_dataflows timed out after 120.0s"`, same as 1868), then
+succeeding at cycle 1870 in 73874ms (still inside the 120s deadline, just
+slow) and again at cycle 1871. Direct path and gateway data path stayed OK
+throughout; no ESTAT contract assertion read `broken` in any of these cycles.
+
+**Live recheck:** fetched ESTAT's dataflow listing directly
+(`GET https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest?detail=allstubs`)
+just now: HTTP 200 in 6.9s. Agrees with the monitor's current `healthy`
+reading.
+
+**Classification:** `gateway_issue` while it lasted, now `healthy`, per the
+monitor's own derivation. The failure was the documented
+`list_dataflows`-times-out-under-load quirk against ESTAT, exactly as flagged
+in the previous run's `open_items` ("escalate only if gateway_issue or a
+list_dataflows timeout recurs for two or more consecutive cycles"): it did
+recur for two consecutive cycles (1868, 1869) and then self-recovered at 1870,
+without any gateway code change. Treated as a flap, not an escalation, since
+it resolved on its own before this run and the live recheck confirms it is
+not currently reproducible.
+
+**History:** failing at cycles 1868-1869 (4 hours), healthy at 1870 and 1871.
+ABS, BIS, ILO and STATSNZ remain `provider_down`, unchanged in shape from the
+previous run (same HTTP 503/503/toggling/403 patterns respectively); current
+continuous-down durations are ABS ~115h, BIS ~113h, ILO ~113h, STATSNZ ~101h
+since each one's `last_success`. None has crossed the carried-forward
+checkpoint (ABS/BIS 144h, STATSNZ 120h; ILO has no duration checkpoint, only
+watching for recovery). Note: the previous run's reported hour counts for
+these four (126h/124h/124h/112h) do not reconcile with `last_success` minus
+that run's own timestamp; this run's figures are computed directly from
+`last_success` and the current UTC time and are the ones to trust going
+forward.
+
+**Contracts:** `/api/contracts` lists 4 `changes`, all ILO (`auth:listing`
+403->500, `constraint:availableconstraint` 403->500, `dialect:sdmx3` 403->400,
+`errors:missing_artefact` 403->500, verdict `broken`). This is the same
+chronic code-toggling noise already recorded in the previous run's
+`open_items` for ILO (different specific codes flip cycle to cycle, underlying
+`provider_down` state unchanged); not treated as a new finding. No
+`capability_appeared` verdicts anywhere. All other `broken` verdicts in the
+full matrix belong to ABS, BIS, ILO and STATSNZ and are the expected shape of
+each already-chronic `provider_down` state, including one new-looking ABS
+message (`constraint:obs_count`: "obs_count annotation no longer published")
+that is actually just that check's own failure text for an HTTP 503 response,
+not a real annotation change: ABS is down, so nothing about its payload can be
+observed either way.
+
+**Recommended action:** none. Watch for ESTAT recurring (escalate only on 2+
+consecutive cycles again) and for the four chronic endpoints crossing their
+checkpoints or changing shape.
+
+**Could not determine:** nothing new; all four chronic endpoints' current
+status was independently confirmed via `/api/status` for cycle 1871, matching
+`/api/history`.
+
+**Housekeeping (unchanged, not an incident):** the skill's network allowlist
+still lacks `lustat.statec.lu`, `nsidisseminate-stat.nbb.be` and
+`disseminate.stats.swiss` (not retested this run). The unmerged branch
+`claude/sleepy-dijkstra-1odcgk` is still present on origin with no PR (2
+`claude/` branches total, well under the 20-branch pruning threshold).
+
 ## 2026-12-27T18:43Z - cycle 1868
 
 Previous state for comparison: `last_cycle_id` 1865, `endpoint_status_at_last_run`

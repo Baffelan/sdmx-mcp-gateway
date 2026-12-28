@@ -1,9 +1,9 @@
 {
-  "last_cycle_id": 1877,
-  "last_cycle_started_at": "2026-12-28T11:40:23+00:00",
-  "last_run": "2026-12-28T12:42Z",
+  "last_cycle_id": 1880,
+  "last_cycle_started_at": "2026-12-28T17:40:23+00:00",
+  "last_run": "2026-12-28T18:43Z",
   "baseline_established": true,
-  "alerted": false,
+  "alerted": true,
   "endpoint_status_at_last_run": {
     "ABS": "provider_down",
     "BIS": "provider_down",
@@ -22,13 +22,13 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "No endpoint changed status since the previous run (cycle 1874 -> 1877): checked /api/history?hours=48 across cycles 1871-1877, every endpoint held its status, no flapping in between.",
-    "ABS: still provider_down, 126.0h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape, no change. Checkpoint carried forward to ~144h continuous or shape change/recovery.",
-    "BIS: still provider_down, 124.0h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change. Checkpoint carried forward to ~144h continuous or shape change/recovery.",
-    "ILO: still provider_down, 124.0h continuous since last_success 2026-12-23T07:40:23Z. Continues toggling error codes across contract checks cycle to cycle (this run's contracts 'changes' array: ILO was/now 500 -> 403 across 7 references:*/constraint/auth entries, verdict broken or ok). Same chronic-noise pattern as prior runs; not treated as a new finding. No duration-based checkpoint; watching for an actual recovery to healthy as the next real signal.",
-    "STATSNZ: still provider_down, 112.0h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape, no change. Checkpoint carried forward to ~120h continuous or shape change/recovery (not yet reached, now exceeded: at 112.0h, next check should confirm shape still unchanged).",
-    "No other contract changes this run: /api/contracts 'changes' array held only the ILO 500<->403 toggle; the 'matrix' broken/capability_appeared scan found broken entries confined to the four known chronic endpoints (ABS, BIS, ILO, STATSNZ), no new endpoint affected.",
-    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', diverges from main far upstream, cannot be cleanly merged as-is). Not reconfirmed this run; carried forward from cycle 1874 state. Flagged for a human to prune.",
+    "ECB flapped between runs (cycle 1877 healthy -> cycle 1879 degraded, 'direct json: ReadTimeout:' -> cycle 1880 healthy). Reported once in incidents.md, already resolved by the time this run started. Live recheck against ECB's direct data and dataflow-list endpoints just now: both responded in under 1s (expected HTTP 406 content-negotiation shape, not a timeout). Watching for recurrence; a repeat ReadTimeout within the next few cycles would be an escalation, not more of the same chronic noise.",
+    "ABS: still provider_down, 133.0h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape, no change. Checkpoint carried forward to ~144h continuous or shape change/recovery.",
+    "BIS: still provider_down, 131.0h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change. Checkpoint carried forward to ~144h continuous or shape change/recovery.",
+    "ILO: still provider_down, 131.0h continuous since last_success 2026-12-23T07:40:23Z. Continues toggling error codes across contract checks cycle to cycle (this run's contracts 'changes' array: ILO was/now 403 -> 500 across the same 6 references:* entries, verdict broken). Same chronic-noise pattern as prior runs; not treated as a new finding. No duration-based checkpoint; watching for an actual recovery to healthy as the next real signal.",
+    "STATSNZ: still provider_down, 119.0h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape, no change. At 119.0h, still just under the ~120h checkpoint; next run should confirm whether it has crossed and whether the shape is still unchanged.",
+    "No other contract changes this run: /api/contracts 'changes' array held only the ILO 403<->500 toggle; the 'matrix' broken/capability_appeared scan found broken entries confined to the four known chronic endpoints (ABS, BIS, ILO, STATSNZ), no new endpoint affected, no capability_appeared verdicts.",
+    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (one commit, 'ALERT: ECB healthy -> degraded, 503s + 8 contracts broken (cycle 1624)', diverges from main far upstream, cannot be cleanly merged as-is). Not reconfirmed this run beyond checking it still exists; carried forward from cycle 1877 state. Flagged for a human to prune. Only 1 claude/ branch total on origin, well under the 20-branch housekeeping threshold.",
     "Doc inaccuracy (not urgent, found 2026-12-17): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s. The monitor's actual CALL_TIMEOUT_S is 120s. Worth correcting the skill doc's number; not retested this run since ESTAT is healthy. Still uncorrected.",
     "Architectural facts, not incidents, assumed stable (when the endpoint is otherwise healthy): ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped) when the endpoint's direct path is otherwise up.",
     "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead."

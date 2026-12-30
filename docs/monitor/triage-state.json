@@ -1,7 +1,7 @@
 {
-  "last_cycle_id": 1898,
-  "last_cycle_started_at": "2026-12-30T05:40:23+00:00",
-  "last_run": "2026-12-30T06:45Z",
+  "last_cycle_id": 1901,
+  "last_cycle_started_at": "2026-12-30T11:40:23+00:00",
+  "last_run": "2026-12-30T12:42Z",
   "baseline_established": true,
   "alerted": false,
   "endpoint_status_at_last_run": {
@@ -22,12 +22,12 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "ABS: still provider_down, 168.0h continuous since last_success 2026-12-23T05:40:23Z (exactly 7 days now). Same HTTP 503 shape on gateway and direct (metadata/data/json), no change. Crossed the ~168h checkpoint flagged last run with no shape change; next checkpoint is recovery or a further shape change.",
-    "BIS: still provider_down, 166.0h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change. Next checkpoint: recovery or shape change.",
-    "ILO: still provider_down, 166.0h continuous since last_success 2026-12-23T07:40:23Z. Contract diff this cycle shows another round of the chronic 500<->403 toggle (constraint:availableconstraint, errors:missing_artefact, references:* all flipped 500->403; dialect:sdmx3 400->403, still verdict ok). Same documented toggling-error-code pattern, no new category introduced. Not reported as a change; watching for an actual recovery to healthy as the next real signal.",
-    "STATSNZ: still provider_down, 154.0h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape (direct json still skipped by design). No change.",
-    "No new contract changes this run beyond the ILO 500<->403 toggle (already covered above): matrix broken/capability_appeared scan found broken entries confined to the same four known chronic endpoints (ABS, BIS, ILO, STATSNZ), all pre-existing categories -- no new endpoint affected, no capability_appeared verdicts anywhere.",
-    "History series for cycles 1895-1898 is perfectly flat for every endpoint: no intermediate flapping on any provider.",
+    "ABS: still provider_down, 174.0h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape on gateway and direct (metadata/data/json), no change.",
+    "BIS: still provider_down, 172.0h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change.",
+    "ILO: still provider_down, 172.0h continuous since last_success 2026-12-23T07:40:23Z. History for cycles 1895-1901 keeps showing the chronic 500/403 toggle across gateway and direct metadata/data/json on every cycle (e.g. gateway metadata flips 500<->403, direct metadata/data/json each independently flip 403/500/ReadTimeout cycle to cycle). Same documented toggling-error-code pattern, no new category introduced. Not reported as a change; watching for an actual recovery to healthy as the next real signal.",
+    "STATSNZ: still provider_down, 160.0h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape (direct json still skipped by design). No change.",
+    "No contract changes this run: /api/contracts changes array is empty, and the matrix scan found broken entries confined to the same four known chronic endpoints (ABS, BIS, ILO, STATSNZ), all pre-existing categories -- no new endpoint affected, no capability_appeared verdicts anywhere.",
+    "History series for cycles 1895-1901 is perfectly flat for every endpoint: no intermediate flapping on any provider.",
     "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (unchanged, same commit as before). Flagged repeatedly for a human to prune. Only 2 claude/* branches total on origin (this run's branch plus that stale one), well under the 20-branch threshold.",
     "Doc inaccuracy (not urgent, found 2026-12-17, still uncorrected): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s; the monitor's actual CALL_TIMEOUT_S is 120s. Worth correcting the skill doc's number.",
     "Architectural facts, not incidents, assumed stable (when the endpoint is otherwise healthy): ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped) when the endpoint's direct path is otherwise up.",

@@ -4,6 +4,62 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2026-12-30T00:43Z - cycle 1895
+
+Previous state for comparison: `last_cycle_id` 1892, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ `provider_down`, the other ten `healthy`, from this
+routine's own prior run on this same branch. Current cycle 1895, `stale: false`,
+`gateway_up: true` (latency 238ms), `drift: []`. Checked `/api/history?hours=48`
+across cycles 1892-1895: only ESTAT's status changed.
+
+**Changed:** ESTAT healthy -> gateway_issue -> healthy (flapped between runs,
+already resolved by the time this run started)
+
+**Cycle saw:** cycle 1892 (17:40:23Z) healthy, no failing checks. Cycle 1893
+(19:40:23Z) `gateway_issue`, failing check `gateway metadata: tool call
+list_dataflows timed out after 120.0s`. Cycle 1894 (21:40:23Z) and cycle 1895
+(23:40:23Z) both back to `healthy`, no failing checks. Only the gateway
+metadata check was implicated; direct path and gateway data path were not.
+No ESTAT contract assertion read `broken` in any of these cycles.
+
+**Live recheck:** fetched ESTAT's dataflow listing directly just now
+(`GET https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/dataflow/ESTAT/all/latest?detail=allstubs`):
+HTTP 200 in 9.8s. Agrees with the monitor's current `healthy` reading; ESTAT
+is responsive and well inside the 120s deadline.
+
+**Classification:** this is the long-documented recurring pattern (our own
+`list_dataflows` call deadline firing under provider-side load, then
+recovering), not a new bug. The same shape has been reported repeatedly in
+this log, most recently at cycle 1871 (recovered after 2 cycles) and cycle
+1868 before that. The skill doc's "flapped" notes understate the timeout as
+60s; the actual `CALL_TIMEOUT_S` is 120s, confirmed again by this cycle's
+error text, same doc inaccuracy flagged in the previous run's open items.
+
+**History:** not new; ESTAT has flapped this exact way roughly two dozen times
+since cycle 1468 per this file's own commit history. Recovered within one
+cycle this time (healthy by 1894), same as most prior instances.
+
+**Recommended action:** none beyond continuing to log each recurrence, per
+the skill's instruction that flapping can precede a hard failure. If ESTAT
+ever fails to recover within a few cycles, or the gateway data/direct paths
+become implicated alongside gateway metadata, escalate.
+
+**Could not determine:** whether this cycle's provider-side load was
+unusually high, since the monitor's history payload keeps only the error
+string, not response timing detail, for the failed attempt itself.
+
+Also this run: the four chronic `provider_down` endpoints (ABS, BIS, ILO,
+STATSNZ) held the same shape as the previous run, same HTTP-error signatures
+on gateway and direct paths, no recovery. Durations since last success: ABS
+162h, BIS 160h, ILO 160h, STATSNZ 148h (STATSNZ has now crossed the ~144h
+checkpoint flagged last run with no shape change; next checkpoint is
+recovery or a further shape change, whichever comes first). The
+`/api/contracts` `changes` array held only the ILO 500<->403 toggle across
+the same `references:*`/`auth:listing`/`errors:missing_artefact` assertions
+as before (the already-documented chronic toggling-error-code pattern); the
+`matrix` broken-entry scan found no endpoint outside the four known chronic
+ones, and no `capability_appeared` verdicts. Not treated as new findings.
+
 ## 2026-12-28T18:43Z - cycle 1880
 
 Previous state for comparison: `last_cycle_id` 1877, `endpoint_status_at_last_run`

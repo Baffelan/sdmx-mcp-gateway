@@ -1,7 +1,7 @@
 {
-  "last_cycle_id": 1907,
-  "last_cycle_started_at": "2026-12-30T23:40:23+00:00",
-  "last_run": "2026-12-31T00:42Z",
+  "last_cycle_id": 1910,
+  "last_cycle_started_at": "2026-12-31T05:40:23+00:00",
+  "last_run": "2026-12-31T06:43Z",
   "baseline_established": true,
   "alerted": false,
   "endpoint_status_at_last_run": {
@@ -22,13 +22,13 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "ABS: still provider_down, 186.0h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape on gateway and direct (metadata/data/json), no change.",
-    "BIS: still provider_down, 184.0h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change.",
-    "ILO: still provider_down, 184.0h continuous since last_success 2026-12-23T07:40:23Z. /api/contracts changes array again shows was/now pairs for ILO (auth:listing 403->500, constraint:availableconstraint 403->500, dialect:sdmx3 403->400, errors:missing_artefact 403->500, references:all 403->500, references:contentconstraint 403->500, references:parentsandsiblings 500->403) -- same chronic toggling-error-code pattern across gateway and direct metadata/data/json, no new category introduced. Not reported as a change; watching for an actual recovery to healthy as the next real signal.",
-    "STATSNZ: still provider_down, 172.0h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape (direct json still skipped by design). No change.",
-    "Contract matrix scan: broken entries confined to the same four known chronic endpoints (ABS 10, BIS 9, ILO 8, STATSNZ 9), identical counts to the previous run -- no new endpoint affected, no capability_appeared verdicts anywhere.",
+    "ABS: still provider_down, 193.0h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape on gateway and direct (metadata/data/json), no change.",
+    "BIS: still provider_down, 191.0h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change.",
+    "ILO: still provider_down, 191.0h continuous since last_success 2026-12-23T07:40:23Z. This cycle every ILO assertion read HTTP 403 (auth:listing, constraint, references:*, dialect, errors:missing_artefact all 403), a tighter version of the same chronic toggling-error-code pattern (previously a mix of 403/500/400 across assertions). /api/contracts changes array shows was 500/400 -> now 403 for the affected assertions. Same chronic family, no new category, not reported as a change; watching for an actual recovery to healthy as the next real signal.",
+    "STATSNZ: still provider_down, 179.0h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape (direct json still skipped by design). No change.",
+    "Contract matrix scan: broken entries confined to the same four known chronic endpoints (ABS 10, BIS 9, ILO 10, STATSNZ 9). ILO's count moved from 8 to 10 purely because of the uniform-403 convergence noted above (toggling pattern, not a new fault). No new endpoint affected, no capability_appeared verdicts anywhere.",
     "OECD encoding:structure_xml Content-Type parameter order is still reordered relative to the original baseline ('charset=utf-8; version=2.1' vs the original 'version=2.1; charset=utf-8'), same as last run. verdict stayed 'ok'. Not reported as a change; still just noting it in case it ever comes with an actual value change rather than reordering.",
-    "History series for cycles 1901-1907 is perfectly flat for every endpoint: no intermediate flapping on any provider.",
+    "History series for cycles 1905-1910 is perfectly flat for every endpoint: no intermediate flapping on any provider.",
     "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (unchanged, same commit as before). Flagged repeatedly for a human to prune. Only 2 claude/* branches total on origin, well under the 20-branch threshold.",
     "Doc inaccuracy (not urgent, found 2026-12-17, still uncorrected): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s; the monitor's actual CALL_TIMEOUT_S is 120s. Worth correcting the skill doc's number.",
     "Architectural facts, not incidents, assumed stable (when the endpoint is otherwise healthy): ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped) when the endpoint's direct path is otherwise up.",

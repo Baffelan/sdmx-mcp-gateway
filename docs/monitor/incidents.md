@@ -4,6 +4,78 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2027-01-01T00:43Z - cycle 1919
+
+Previous state for comparison: `last_cycle_id` 1916, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ `provider_down`, the other ten (NBB included) `healthy`,
+from this routine's own prior run. Current cycle 1919, `stale: false`,
+`gateway_up: true`, `drift: []`. Checked `/api/history?hours=48` across cycles
+1896-1919: only NBB's status changed.
+
+**Changed:** NBB healthy -> provider_down
+
+**Cycle saw:** first appears at cycle 1918 (started 2026-12-31T21:40:23Z),
+still down at cycle 1919 (23:40:23Z). `last_success` 2026-12-31T19:40:23Z, so
+roughly 4h continuous at the time of this run. All five checks fail with the
+same shape in both cycles:
+- gateway metadata: `Error: Redirect response '302 Moved Temporarily' for url
+  'https://nsidisseminate-stat.nbb.be/rest/dataflow/all/all/latest'`,
+  redirecting to `https://www.nbb.be/en/maintenance`
+- gateway data: probe returns empty (zero observations, syntactically valid
+  query)
+- direct metadata: HTTP 200 but "response contains no Dataflow element"
+- direct data: HTTP 200 but "no observations in response"
+- direct json: HTTP 200 but `content-type: text/html; charset=utf-8`, not JSON
+
+This reads as NBB.Stat itself being in maintenance: the gateway's own request
+gets redirected straight to NBB's maintenance page, and the direct-path checks
+get HTTP 200 with an HTML body (presumably the same maintenance page) instead
+of SDMX-ML/JSON for every kind of request.
+
+The contract matrix for this cycle shows the same symptom from another angle:
+4 assertions read `broken` (`constraint:availableconstraint`,
+`constraint:obs_count`, `encoding:structure_xml`, `errors:missing_artefact`),
+and `dialect:sdmx3` reads `capability_appeared` (expected 404, observed 200).
+That apparent new capability is not real: every `references:*` assertion also
+reads `ignored` with "accepted but ignored: same payload size as
+references=none", because a maintenance page returns HTTP 200 with the same
+body regardless of the query string or path. Do not read this as NBB adding
+SDMX 3.0 support; it is the same outage, visible through the contract checks
+instead of the structural ones.
+
+**Live recheck:** could not perform one directly. `nsidisseminate-stat.nbb.be`
+is not in this environment's network allowlist (blocked by the agent proxy,
+HTTP 403 "no rule or network setting allows this host"), and it is also absent
+from the host list this skill documents, alongside FSO's and STATEC's hosts.
+Confirmed the wider network is fine: a direct request to ECB's host from this
+environment succeeded (HTTP 200) in the same check. The "could not determine"
+here is narrow: I could not personally re-verify NBB's current state beyond
+what the monitor itself already reports, which is two consecutive cycles (4h
+apart) with an identical failure signature from both the gateway and the
+direct path, run from an environment that does have access to NBB's host.
+
+**Classification:** `provider_down` (metadata fails on both gateway and direct
+path) -> provider-side, nothing to fix in our gateway code. Looks like a
+planned or unplanned maintenance window at NBB, not a gateway regression.
+
+**History:** new as of cycle 1918; NBB has been healthy for at least the
+preceding 23 cycles in this 48h window (cycles 1896-1917), and had no prior
+entry in this log.
+
+**Recommended action:** watch the next cycle or two. If NBB recovers on its
+own, this was a maintenance window and needs no further action. If it is still
+down after, say, 24h, it would be worth an unauthenticated check from a normal
+browser/network to see whether `https://www.nbb.be/en/maintenance` gives an
+expected return date, since the gateway's own contracts for NBB (references
+support, `?references=all` etc.) cannot be re-verified until the site is back.
+
+**Could not determine:** whether this is a short maintenance window or a
+longer outage/migration; whether NBB.Stat will come back on the same host and
+same SDMX-ML/JSON behavior, or whether the redirect to `/en/maintenance`
+foreshadows a platform change (the apparent-but-false `dialect:sdmx3`
+capability is not evidence either way, since it is an artifact of the
+maintenance page answering everything with 200).
+
 ## 2026-12-30T00:43Z - cycle 1895
 
 Previous state for comparison: `last_cycle_id` 1892, `endpoint_status_at_last_run`

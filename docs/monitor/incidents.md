@@ -4,6 +4,65 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2027-01-01T12:44Z - cycle 1925
+
+Previous state for comparison: `last_cycle_id` 1922, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ/NBB `provider_down`, the other ten `healthy`, from this
+routine's own prior run (branch `claude/sleepy-dijkstra-dqe9xs`, already merged
+into `main`). Current cycle 1925, `stale: false`, `gateway_up: true`,
+`drift: []`. At cycle 1925 every endpoint's status matches cycle 1922 exactly,
+so the boundary comparison alone would show no change. Scanning
+`/api/history?hours=48` across the intermediate cycles 1918-1925 found one
+flap hidden between the two snapshots.
+
+**Changed:** OECD healthy -> degraded -> healthy (already resolved)
+
+**Cycle saw:** cycle 1923 (started 2027-01-01T07:40:23Z) status `degraded`,
+reason "failing: direct json". Pulled the full per-check detail from
+`/api/cycle/1923`: gateway metadata, gateway data, direct metadata and direct
+data all `ok: true`; only `direct json` failed with `HTTP 500` (2 attempts).
+Cycle 1924 (09:40:23Z) and this run's cycle 1925 are both clean: all checks
+`ok`, status `healthy`. The contract matrix for 1923 shows no `broken` or
+`capability_appeared` entries for OECD, and the cycle-1925 `/api/contracts`
+`changes` array carries no OECD entries either, so nothing about this flap
+persisted into the contract layer.
+
+**Live recheck:** not applicable, already recovered by the next cycle and
+confirmed healthy again at the current cycle.
+
+**Classification:** provider-side transient. The gateway's own request
+(`gateway metadata`/`gateway data`) succeeded throughout, so this is not a
+`gateway_issue`; only the direct JSON-format check hit a one-cycle `HTTP 500`
+from sdmx.oecd.org.
+
+**History:** new as of cycle 1923, resolved by cycle 1924. OECD is not on this
+skill's known-flapped list (ESTAT, FBOS, SPC, ILO, UNICEF, ABS are); this is
+the first recorded flap for OECD's direct-json check.
+
+**Recommended action:** none needed now. Worth adding to the known-flapped
+notes if it recurs; a single-cycle 500 on one check kind, self-resolved, does
+not yet justify a standing note.
+
+**Could not determine:** whether the 500 came from OECD's JSON-format
+endpoint specifically or from a shared backend also used by the XML/data
+paths that happened not to be hit at the same moment.
+
+Other endpoints, unchanged from last run, all already-known chronic or
+architectural conditions, not reported as new:
+- ABS, BIS, ILO, STATSNZ, NBB still `provider_down`, continuous since their
+  recorded `last_success` (ABS 222.0h, BIS 220.0h, ILO 220.0h, STATSNZ 208.0h,
+  NBB 16.0h as of this cycle's start). NBB remains under the 24h escalation
+  threshold noted last run.
+- `/api/contracts` `changes` (10 entries) are all ILO's already-documented
+  toggling 500<->403 error-code family; not a new category.
+- NBB's `dialect:sdmx3` `capability_appeared` and its 4 `broken` entries in
+  the matrix are the same already-identified maintenance-page false positive.
+- Contract matrix broken counts unchanged for the four other chronic
+  endpoints (ABS 10, BIS 9, ILO 10, STATSNZ 9).
+- Housekeeping: `claude/sleepy-dijkstra-1odcgk` is still the only unmerged
+  routine branch on origin (2 `claude/*` branches total, well under the
+  20-branch threshold).
+
 ## 2027-01-01T00:43Z - cycle 1919
 
 Previous state for comparison: `last_cycle_id` 1916, `endpoint_status_at_last_run`

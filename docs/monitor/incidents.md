@@ -4,6 +4,50 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2027-01-01T18:43Z - cycle 1928
+
+Previous state for comparison: `last_cycle_id` 1925, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ/NBB `provider_down`, the other ten `healthy`, from this
+routine's own prior run (branch `claude/sleepy-dijkstra-j4rtxt`, already merged
+into `main`). Current cycle 1928, `stale: false`, `gateway_up: true`,
+`drift: []`. At cycle 1928 every endpoint's status matches cycle 1925 exactly,
+so the boundary comparison alone would show no change. Scanning
+`/api/history?hours=48` across the intermediate cycles 1924-1928 found one
+flap hidden between the two snapshots.
+
+**Changed:** OECD healthy -> degraded -> healthy (already resolved)
+
+**Cycle saw:** cycle 1927 (started 2027-01-01T15:40:23Z) status `degraded`,
+`failing: ["direct json: HTTP 500"]`. Cycle 1926 (13:40:23Z) and this run's
+cycle 1928 (17:40:23Z) are both clean, status `healthy`, `failing: []`.
+
+**Live recheck:** not applicable, already recovered by the next cycle and
+confirmed healthy again at the current cycle. A hand probe against
+`availableconstraint` on sdmx.oecd.org returned HTTP 406 just now, but that is
+this probe's own wrong `Accept` header against a different endpoint path, not
+a reproduction of the monitor's `direct json` check; not treated as evidence
+either way.
+
+**Classification:** provider-side transient, same shape as the prior flap
+(see cycle-1925 entry below): a one-cycle `HTTP 500` on the direct JSON-format
+check only, no gateway-side or contract-layer involvement this cycle's
+`/api/contracts` `changes` array carries no OECD entries.
+
+**History:** this is the second occurrence of this exact shape, 4 cycles after
+the first (cycle 1923 -> now cycle 1927), both resolved within one cycle. The
+prior entry explicitly flagged this as "not a standing pattern yet... watch
+for recurrence." It has now recurred once. Still too few data points to call
+it a standing pattern (2 occurrences in ~45 cycles of history checked), but it
+is no longer a one-off either.
+
+**Recommended action:** add OECD's direct-json check to the skill's
+known-flapped list if a third occurrence happens; no code change indicated yet
+since the gateway path is unaffected both times.
+
+**Could not determine:** whether sdmx.oecd.org's JSON-format endpoint has a
+recurring transient fault (e.g. a periodic backend restart) or these are two
+unrelated one-off 500s.
+
 ## 2027-01-01T12:44Z - cycle 1925
 
 Previous state for comparison: `last_cycle_id` 1922, `endpoint_status_at_last_run`

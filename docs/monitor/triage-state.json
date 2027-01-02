@@ -1,7 +1,7 @@
 {
-  "last_cycle_id": 1928,
-  "last_cycle_started_at": "2027-01-01T17:40:23+00:00",
-  "last_run": "2027-01-01T18:43Z",
+  "last_cycle_id": 1931,
+  "last_cycle_started_at": "2027-01-01T23:40:23+00:00",
+  "last_run": "2027-01-02T00:44Z",
   "baseline_established": true,
   "alerted": true,
   "endpoint_status_at_last_run": {
@@ -14,7 +14,7 @@
     "ILO": "provider_down",
     "IMF": "healthy",
     "NBB": "provider_down",
-    "OECD": "healthy",
+    "OECD": "degraded",
     "SBS": "healthy",
     "SPC": "healthy",
     "STATEC": "healthy",
@@ -22,20 +22,19 @@
     "UNICEF": "healthy"
   },
   "open_items": [
-    "OECD flapped healthy -> degraded -> healthy again, this time at cycle 1927 (direct json: HTTP 500, one cycle, gateway path unaffected throughout), resolved by cycle 1928. This is the second occurrence of this exact shape (first was cycle 1923, flagged last run to watch for recurrence). Now recurred once, 4 cycles later. Still not calling it a standing pattern with only 2 occurrences, but add OECD to the known-flapped list if a third happens.",
-    "NBB: still provider_down, 22.0h continuous since last_success 2026-12-31T19:40:23Z (cycle-1928 start 2027-01-01T17:40:23Z). Same shape as prior runs (gateway metadata redirects to the NBB maintenance page; direct path returns HTTP 200 text/html instead of SDMX-ML/JSON). Still under the 24h escalation threshold at this run, but will cross it before the next scheduled run (~6h later, ~28h); escalate with ALERT next run if still down.",
-    "NBB contract matrix still shows dialect:sdmx3 as capability_appeared (404 -> 200) plus 4 broken entries, same already-identified false positive: the maintenance page answers everything with 200/HTML. Not a new finding this run.",
-    "ABS: still provider_down, 228.0h continuous since last_success 2026-12-23T05:40:23Z. Same HTTP 503 shape (derived from this run's /api/status only; no fresh direct live recheck performed this run since status was unchanged from last run).",
-    "BIS: still provider_down, 226.0h continuous since last_success 2026-12-23T07:40:23Z. Same HTTP 503 shape, no change, not independently rechecked this run (see ABS note).",
-    "ILO: still provider_down, 226.0h continuous since last_success 2026-12-23T07:40:23Z. This cycle's /api/contracts changes array (5 entries) is again the already-on-record toggling-error-code family (500 <-> 403) across five references:* assertions. Not a new category.",
-    "STATSNZ: still provider_down, 214.0h continuous since last_success 2026-12-23T19:40:23Z. Same HTTP 403 shape (direct json still skipped by design). No change.",
-    "Contract matrix scan this cycle: broken-entry counts for the four other chronic endpoints are ABS 10, BIS 9, ILO 10, STATSNZ 9, matching last run exactly. NBB's 4 broken + 1 capability_appeared also match. No new broken/capability_appeared entries anywhere else.",
-    "History series for cycles 1924-1928 is flat except the OECD flap above; ABS/BIS/ILO/STATSNZ/NBB were already down throughout this window, no intermediate recovery-and-refail on any of them.",
-    "Could not live-recheck NBB, FSO or STATEC provider hosts directly this run (nsidisseminate-stat.nbb.be and the FSO/STATEC hosts are still not in this skill's documented network allowlist). Not attempted this run since no status changed for those endpoints; last verified missing on a prior run.",
-    "Housekeeping (actionable, not an incident): one unmerged routine branch still sits on origin with no PR: claude/sleepy-dijkstra-1odcgk (unchanged). Only 2 claude/* branches total on origin (after this run's own branch merges), well under the 20-branch threshold. Flagged repeatedly for a human to prune.",
-    "Doc inaccuracy (not urgent, found 2026-12-17, still uncorrected): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s; the monitor's actual CALL_TIMEOUT_S is 120s. Worth correcting the skill doc's number, at the same time as the missing-host list above.",
-    "OECD and STATEC's encoding:structure_xml Content-Type parameter order remains reordered relative to the original baseline ('charset=utf-8; version=2.1' vs 'version=2.1; charset=utf-8') on both endpoints. verdict stays 'ok', no value actually changed, not reported as an incident.",
+    "OECD: now a standing recurring pattern, not a watch-item. Direct-json HTTP 500, gateway unaffected, recurred again at cycles 1929 and 1931 (this run's current cycle), on top of the already-reported 1923 and 1927 occurrences. Live recheck at 00:44Z (about an hour after cycle 1931 started) found it already back to HTTP 200, so each occurrence keeps resolving within roughly a cycle or two. Recommend a human add this to the skill's known-flapped list; this routine cannot edit files outside docs/monitor/. No gateway code fix indicated since the gateway path has never failed in any occurrence.",
+    "NBB: still provider_down, now 28.0h continuous since last_success 2026-12-31T19:40:23Z, past the 24h escalation threshold flagged by the prior run. Same shape as every run since cycle 1919 (gateway metadata 302-redirects to nbb.be maintenance page; direct paths return HTTP 200 text/html instead of SDMX-ML/JSON/CSV). This run's ALERT on NBB is procedural (threshold crossed), not new information. Watch for it clearing; no further time-based escalation point is defined beyond this one.",
+    "NBB contract matrix still shows dialect:sdmx3 as capability_appeared (404 -> 200) plus 4 broken entries, same already-identified false positive (maintenance page answers everything 200/HTML). Not a new finding.",
+    "ABS: still provider_down, 234.0h continuous since last_success 2026-12-23T05:40:23Z. Contract matrix broken-entry count 10, unchanged. Not independently live-rechecked this run (status unchanged from last run; same as prior runs' practice).",
+    "BIS: still provider_down, 232.0h continuous since last_success 2026-12-23T07:40:23Z. Contract matrix broken-entry count 9, unchanged. Not independently live-rechecked this run.",
+    "ILO: still provider_down, 232.0h continuous since last_success 2026-12-23T07:40:23Z. Contract matrix broken-entry count shifted from 10 to 7 this cycle: auth:listing, constraint:availableconstraint and dialect:sdmx3 moved from observed 403 (verdict broken/ok mix) to observed 500/400 (verdict ok), while the 7 references:* assertions stay broken at 500. Still the same already-on-record toggling-error-code family for a chronically-down provider; not a new category, not alerted on its own.",
+    "STATSNZ: still provider_down, 220.0h continuous since last_success 2026-12-23T19:40:23Z. Contract matrix broken-entry count 9, unchanged. Direct json still skipped by design.",
+    "ESTAT flapped healthy -> gateway_issue -> healthy within this window: cycle 1929 'gateway metadata: tool call list_dataflows timed out after 120.0s', recovered by cycle 1930, healthy at 1931 too. Already-documented ESTAT under-load timeout pattern (working as designed per the skill doc, though the doc's stated threshold of 60s is still wrong; actual CALL_TIMEOUT_S is 120s, confirmed again by this error's own text). Reported per the failed-and-recovered-between-runs rule; not alerted on its own since OECD and NBB already carry this run's ALERT.",
+    "Could not live-recheck NBB, FSO or STATEC provider hosts directly this run: nsidisseminate-stat.nbb.be and the FSO/STATEC hosts are still not in this skill's documented network allowlist (confirmed again: direct curl to nsidisseminate-stat.nbb.be was rejected by the agent proxy with host_not_allowed). Configuration gap, not provider evidence.",
+    "Doc inaccuracy (not urgent, found 2026-12-17, still uncorrected, reconfirmed this run): the monitor-triage skill's 'flapped' notes describe ESTAT's list_dataflows timeout threshold as 60s; the monitor's actual CALL_TIMEOUT_S is 120s. The skill doc should also gain OECD's direct-json flap in its known-flapped list (see above). This routine cannot make that edit itself (docs/monitor/ only).",
+    "OECD and STATEC's encoding:structure_xml Content-Type parameter order remains reordered relative to the original baseline ('charset=utf-8; version=2.1' vs 'version=2.1; charset=utf-8') on both endpoints. verdict stays 'ok', no value actually changed, not an incident.",
     "Architectural facts, not incidents, assumed stable (when the endpoint is otherwise healthy): ILO /availableconstraint/ returns 500 (constraints come via ?references=all); ECB has no /availableconstraint/ (404 expected) when healthy; ESTAT has no practical constraint support; IMF/STATSNZ direct-json checks are skipped by design; BIS/ILO/IMF references:contentconstraint reads ignored (accepted, silently dropped) when the endpoint's direct path is otherwise up.",
-    "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead."
+    "Monitor API limitation (standing): /api/history computes status without contracts, so a contract-only degraded state never shows up in /api/history, only in /api/status and /api/contracts. Also /api/contracts only ever returns the latest cycle. /api/cycle/{id} gives historical per-cycle detail instead.",
+    "Housekeeping: did not check branch count/pruning this run; prior run noted 2 claude/* branches on origin, well under the 20-branch threshold, with one unmerged (claude/sleepy-dijkstra-1odcgk) flagged repeatedly for a human to prune. Not re-verified this run; still a human task either way."
   ]
 }

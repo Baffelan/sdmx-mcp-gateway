@@ -4,6 +4,121 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2027-01-02T00:44Z - cycle 1931
+
+Previous state for comparison: `last_cycle_id` 1928, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ/NBB `provider_down`, the other ten `healthy`, from this
+routine's own prior run (branch `claude/sleepy-dijkstra-djo3if`, already merged
+into `main` and equal to `main` at session start). Current cycle 1931,
+`stale: false`, `gateway_up: true`, `drift: []`. Scanned `/api/history?hours=48`
+across cycles 1929-1931 on top of the boundary comparison.
+
+**Changed (1): OECD healthy -> degraded, currently failing**
+
+**Cycle saw:** cycle 1929 (19:40:23Z) `degraded`, `failing: ["direct json: HTTP
+500"]`. Cycle 1930 (21:40:23Z) clean, `healthy`. Cycle 1931 (23:40:23Z, the
+current cycle) `degraded` again, same `failing: ["direct json: HTTP 500"]`,
+2 attempts, gateway metadata/data and direct metadata/data all `ok: true`
+throughout both failures.
+
+**Live recheck (00:44Z):** `curl` against the same pinned query
+(`sdmx.oecd.org/public/rest/data/OECD.SDD.TPS,DSD_PRICES@DF_PRICES_HICP/
+FRA.M......?firstNObservations=1` with `Accept: application/vnd.sdmx.data+json;
+version=2.0.0`) returned HTTP 200 with a valid SDMX-JSON 2.0.0 body. So the
+cycle-1931 failure had already cleared by the time of this recheck, about an
+hour later. Disagreement confirms transient, matching the prior two
+occurrences.
+
+**Classification:** provider-side transient (`degraded`, direct JSON-format
+check only; gateway path unaffected both times this window, so not a
+`gateway_issue`). `/api/contracts` `changes` array carries no OECD entries.
+
+**History:** this is the third and fourth occurrence of this exact shape
+(`direct json: HTTP 500` on sdmx.oecd.org, gateway unaffected), after cycle
+1923 and cycle 1927 (both already reported). The cycle-1928 entry said to add
+OECD to the skill's known-flapped list "if a third happens." It has now
+happened twice more in this window alone (1929 and 1931, each resolving by the
+next cycle except this run caught it mid-failure at 1931). This reads as a
+standing, recurring pattern, not an isolated blip, though the gateway side has
+never been affected in any occurrence so far.
+
+**Recommended action:** add OECD's direct-json check to the skill's
+known-flapped list (cannot edit `.claude/skills/` from this routine, which may
+touch only `docs/monitor/`; flagging for a human). No gateway code change
+indicated: the gateway path has been clean in every occurrence.
+
+**Could not determine:** whether sdmx.oecd.org's JSON endpoint has a periodic
+backend hiccup (e.g. a restart every few hours) or these are independent
+transient 500s that happen to recur at similar intervals.
+
+**Changed (2): NBB crossed the 24h escalation threshold flagged last run**
+
+**Cycle saw:** still `provider_down`, `last_success` 2026-12-31T19:40:23Z,
+28.0h continuous as of cycle 1931's start (23:40:23Z). Same shape as every
+prior run: gateway metadata gets a 302 redirect to `https://www.nbb.be/en/
+maintenance`; gateway data probes to zero observations; direct metadata/data/
+json all return HTTP 200 with the maintenance page's `text/html` instead of
+SDMX-ML/JSON.
+
+**Live recheck:** not attempted. `nsidisseminate-stat.nbb.be` is still not on
+this skill's documented network allowlist (confirmed again this run: direct
+`curl` to it was rejected by the agent proxy, `host_not_allowed`, a
+configuration fault, not provider evidence).
+
+**Classification:** `provider_down` per the monitor (metadata failing on both
+gateway and direct paths). Same already-identified cause (NBB.Stat maintenance
+redirect) as every run since cycle 1919; no new information this run beyond
+the elapsed time.
+
+**History:** provider_down continuously since cycle 1919 (started healthy
+before that). The cycle-1928 entry explicitly flagged that this would cross
+24h before the next scheduled run and should be escalated with `ALERT` if
+still down. It is still down, now at 28.0h, so this run honors that escalation
+even though the monitor's own status field (`provider_down`) has not changed
+since the last run.
+
+**Recommended action:** none beyond what is already on record; this is a
+provider-side outage (their maintenance page), not a gateway bug. Escalating
+is procedural (crossing the stated threshold), not a new finding about NBB
+itself.
+
+**Could not determine:** whether NBB.Stat's maintenance window has an end
+date; the monitor and this routine have no way to see that from outside.
+
+**Unchanged, re-verified from `/api/status` and `/api/contracts` this cycle
+(no live recheck needed, no status change):**
+
+- **ABS:** `provider_down`, 234.0h continuous since 2026-12-23T05:40:23Z.
+  Contract matrix broken-entry count: 10 (matches last run).
+- **BIS:** `provider_down`, 232.0h continuous since 2026-12-23T07:40:23Z.
+  Contract matrix broken-entry count: 9 (matches last run).
+- **ILO:** `provider_down`, 232.0h continuous since 2026-12-23T07:40:23Z.
+  Contract matrix broken-entry count dropped from 10 to 7 this cycle: three
+  assertions (`auth:listing`, `constraint:availableconstraint`,
+  `dialect:sdmx3`) that were reading `403` now read `500`/`400` with verdict
+  `ok` instead of `broken`, while the seven `references:*` assertions stay
+  `broken` at `500`. This is the same already-on-record "toggling error code"
+  family for a chronically-down provider (ILO inconsistently returns 403 or
+  500 across its malfunctioning endpoints); the specific mix shifted but the
+  family and the conclusion (provider-side, not actionable) did not. Not
+  treated as a new incident.
+- **STATSNZ:** `provider_down`, 220.0h continuous since 2026-12-23T19:40:23Z.
+  Contract matrix broken-entry count: 9 (matches last run).
+- **ESTAT** flapped `healthy -> gateway_issue -> healthy` within this window:
+  cycle 1929 failed with `gateway metadata: tool call list_dataflows timed out
+  after 120.0s`, recovered by cycle 1930, still healthy at 1931. This is the
+  already-documented ESTAT `list_dataflows`-under-load timeout ("working as
+  designed"), resolved before this run started; reported here per the
+  failed-and-recovered-between-runs rule, not alerted on its own. (Confirms,
+  again, that the skill doc's note of a 60s threshold for this is wrong; the
+  error message itself says 120.0s, matching `CALL_TIMEOUT_S`. Not re-fixing
+  the doc from this routine, which may only touch `docs/monitor/`.)
+
+**Network check (step 4f):** SPC, FBOS, SBS, ECB, UNICEF, IMF, ESTAT, FSO,
+STATEC all read `healthy` this cycle, and the OECD live recheck above
+succeeded against `sdmx.oecd.org` directly. The network this routine runs on
+is not the common factor behind any of this run's findings.
+
 ## 2027-01-01T18:43Z - cycle 1928
 
 Previous state for comparison: `last_cycle_id` 1925, `endpoint_status_at_last_run`

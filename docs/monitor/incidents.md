@@ -4,6 +4,120 @@ Written by the `monitor-triage` routine. Newest entry first.
 Each scheduled run commits to its own branch and merges into `main`, so this
 file is the canonical record and the routine's memory across runs.
 
+## 2027-01-02T06:42Z - cycle 1934
+
+Previous state for comparison: `last_cycle_id` 1931, `endpoint_status_at_last_run`
+ABS/BIS/ILO/STATSNZ `provider_down`, NBB `provider_down`, OECD `degraded`, the
+other eight `healthy`, from this routine's own prior run (branch
+`claude/sleepy-dijkstra-u4acaz`, the branch this run also started on). Current
+cycle 1934, `stale: false`, `gateway_up: true`, `drift: []`. Scanned
+`/api/history?hours=48` across cycles 1931-1934 for every endpoint, not just
+the two that changed.
+
+**Changed (1): NBB provider_down -> healthy, 28h+ outage cleared**
+
+**Cycle saw:** `provider_down` continuously from cycle 1919 (2026-12-31T23:40Z)
+through cycle 1933 (2027-01-02T03:40Z), all fourteen cycles showing the same
+shape reported in every prior run: gateway metadata 302-redirecting to the
+`nbb.be` maintenance page, gateway data probing to zero observations, direct
+metadata/data/json all HTTP 200 `text/html` instead of SDMX-ML/JSON/CSV. At
+cycle 1934 (05:40:23Z) all five checks (gateway metadata, gateway data, direct
+metadata, direct data, direct json) came back clean with `failing: []`.
+`/api/contracts` confirms this is not a partial recovery: NBB's full matrix
+(14 assertions) reads `ok` with zero broken entries, versus 4 broken/
+false-positive entries in every prior run. The `changes` array shows
+`dialect:sdmx3` reverting from the false-positive `200` (capability_appeared,
+caused by the maintenance page answering everything) back to the correct
+`404`, `errors:missing_artefact` reverting from `200` to the correct `404`,
+`encoding:structure_xml` reverting from the maintenance page's `text/html` to
+the real SDMX structure content type, and `constraint:obs_count` reappearing
+as `present`. All four changes carry `verdict: "ok"`, meaning the provider is
+back to matching the gateway's assumptions, not that it broke something new.
+
+**Live recheck:** not possible. `nsidisseminate-stat.nbb.be` is still outside
+this session's network allowlist (connection rejected by the agent proxy with
+`host_not_allowed`/`403`, same configuration gap noted in the two prior runs).
+Cannot independently confirm from here; relying on the monitor's own cycle
+data, which agrees across gateway path, direct path, and the full contract
+matrix simultaneously, which is stronger evidence than any single check.
+
+**Classification:** provider-side recovery. The outage itself was always
+provider-side (maintenance page on their end); nothing in the gateway needed
+to change and nothing did.
+
+**History:** continuous `provider_down` for 14 cycles (28h, 2026-12-31T23:40Z
+through 2027-01-02T03:40Z), then healthy at cycle 1934. `last_success` before
+the outage was 2026-12-31T19:40:23Z, so the outage window was about 34 hours
+start to finish, now resolved.
+
+**Recommended action:** none. Treat as resolved; no code or config change
+indicated. Watch for recurrence given nbb.be has taken its dissemination
+service down for maintenance before.
+
+**Could not determine:** whether this was a planned maintenance window (the
+redirect target was literally `/maintenance`) that finished on schedule, or an
+unplanned outage that got fixed. Cannot distinguish without NBB's own
+announcements, which this routine has no way to check.
+
+**Changed (2): OECD degraded -> healthy, continuation of the known flap**
+
+**Cycle saw:** `degraded` at cycle 1931 (`failing: ["direct json: HTTP 500"]`,
+the same shape as the three prior occurrences at cycles 1923, 1927 and 1929,
+all already reported), then `healthy` at cycles 1932, 1933 and 1934. Gateway
+path unaffected throughout, as in every prior occurrence.
+
+**Live recheck:** not performed separately; the cycle-1934 data plus three
+consecutive healthy cycles since the 1931 failure is enough to call it cleared
+for now, consistent with the established pattern of the direct-json check
+failing for roughly one cycle and then clearing on its own.
+
+**Classification:** provider-side transient, same family as cycles 1923, 1927
+and 1929. Not a new category.
+
+**History:** fifth occurrence of the same shape. The prior two runs both
+recommended adding this to the skill's known-flapped list; this routine
+cannot edit `.claude/skills/`, so the recommendation stands for a human.
+
+**Recommended action:** none beyond the standing recommendation to document
+this in the skill file. No gateway code change indicated.
+
+**Could not determine:** same open question as before, whether this is a
+periodic backend hiccup on `sdmx.oecd.org`'s JSON endpoint or independent
+transient 500s.
+
+**Unchanged, still open (not alerted on individually this run):**
+
+- **ABS**: `provider_down`, 240.0h continuous since `last_success`
+  2026-12-23T05:40:23Z. Contract matrix broken-entry count 10, unchanged. Not
+  independently live-rechecked this run.
+- **BIS**: `provider_down`, 238.0h continuous since `last_success`
+  2026-12-23T07:40:23Z. Contract matrix broken-entry count 9, unchanged. Not
+  independently live-rechecked this run.
+- **ILO**: `provider_down`, 238.0h continuous since `last_success`
+  2026-12-23T07:40:23Z. Contract matrix broken-entry count moved from 7 (last
+  run) to 8: `errors:missing_artefact` flipped from `ok` (404) to `broken`
+  (500), joining the other `references:*` assertions that already read 500.
+  Same already-on-record toggling-error-code family for a provider that is
+  now returning 500 to essentially everything; not a new category.
+- **STATSNZ**: `provider_down`, 226.0h continuous since `last_success`
+  2026-12-23T19:40:23Z. Contract matrix broken-entry count 9, unchanged.
+  Direct json still skipped by design.
+- Architectural facts, not incidents: ILO `/availableconstraint/` returns 500
+  (constraints come via `?references=all`); ESTAT has no practical constraint
+  support; BIS/ILO/IMF `references:contentconstraint` reads `ignored` when the
+  endpoint's direct path is otherwise up.
+- OECD and STATEC's `encoding:structure_xml` Content-Type parameter order
+  remains reordered relative to the original baseline (confirmed again in
+  this run's `changes` array for OECD); `verdict` stays `ok`, not an incident.
+- Doc inaccuracy, still uncorrected (found 2026-12-17): the skill's "flapped"
+  notes describe ESTAT's `list_dataflows` timeout threshold as 60s; the
+  monitor's actual `CALL_TIMEOUT_S` is 120s. The skill doc should also gain
+  OECD's direct-json flap (now five occurrences) in its known-flapped list.
+  This routine cannot make that edit itself (`docs/monitor/` only).
+- Housekeeping: did not check branch count/pruning this run. Prior runs have
+  flagged `claude/sleepy-dijkstra-1odcgk` as an unmerged branch needing a
+  human to prune; not re-verified this run.
+
 ## 2027-01-02T00:44Z - cycle 1931
 
 Previous state for comparison: `last_cycle_id` 1928, `endpoint_status_at_last_run`
